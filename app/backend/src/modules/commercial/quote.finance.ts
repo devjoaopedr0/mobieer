@@ -17,12 +17,14 @@
  * Vencimento é data de calendário: meia-noite UTC do dia (ver finance/documents).
  */
 import type { PaymentMethod } from "./quote.rules";
+import { planParts, type PaymentPart } from "./payment-parts.rules";
 
 export type QuoteForFinance = {
   number: string;
   version: number;
   total: number;
-  payment: { method: PaymentMethod; planName: string | null; installments: number; downPayment: number; feePercent: number };
+  /** parts: pagamento em mais de uma forma — com elas, os recebíveis saem de cada parte (payment-parts.rules) */
+  payment: { method: PaymentMethod; planName: string | null; installments: number; downPayment: number; feePercent: number; parts?: PaymentPart[] | null };
   commissions: { name: string; percent: number; amount: number; role?: string; referrerId?: string | null; userId?: string | null }[];
 };
 
@@ -94,9 +96,12 @@ export function planFinance(q: QuoteForFinance, today: string): PlannedEntry[] {
   const pixEntry = p.method.startsWith("PIX_");
   // forma combinada ("PIX_BOLETO"…): o saldo segue a regra da segunda parte
   const settle = pixEntry ? p.method.slice(4) : p.method;
-  if (down > 0) receita(down, today, `${ref} — entrada${pixEntry ? " (PIX)" : ""}`, pixEntry ? "PIX" : "Entrada");
+  if (p.parts?.length) {
+    // mais de uma forma: cada parte com os seus recebíveis e taxas
+    out.push(...planParts(p.parts, ref, today));
+  } else if (down > 0) receita(down, today, `${ref} — entrada${pixEntry ? " (PIX)" : ""}`, pixEntry ? "PIX" : "Entrada");
 
-  if (rest > 0) {
+  if (!p.parts?.length && rest > 0) {
     if (settle === "AVISTA" || settle === "PIX") {
       receita(rest, today, `${ref} — ${settle === "PIX" ? "PIX" : "à vista"}`, settle === "PIX" ? "PIX" : "À vista");
     } else if (settle === "BOLETO") {

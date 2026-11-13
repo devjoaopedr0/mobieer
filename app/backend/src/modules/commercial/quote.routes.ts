@@ -20,6 +20,7 @@ import { brl } from "../templates/contract.service";
 import { PAYMENT_METHODS, QuoteRuleError, computeQuote, normalizePricing, type PricingConfig } from "./quote.rules";
 import { CATEGORY_COMMISSION, CATEGORY_SALE, CATEGORY_TECHNICAL_RESERVE, FinanceAdjustError, applyAdjustments, planCommissions, planFinance, type FinanceAdjustment } from "./quote.finance";
 import { hasBudgetValues, roomsFromParsed } from "./quote.promob";
+import { MAX_PARTS, PART_METHODS, PaymentPartsError, partsText, planRepayment, resolveParts, validateParts } from "./payment-parts.rules";
 import { closedMonthFor, settledQuote } from "./commission-tiers.service";
 import { PRICING_SETTING, calcToData, loadPricing, nextQuoteNumber, quoteInclude, quotePdf, serializeQuote } from "./quote.service";
 
@@ -35,6 +36,19 @@ const commissionsSchema = z
   .array(z.object({ userId: z.string().optional().nullable(), referrerId: z.string().optional().nullable(), name: z.string().trim().min(1).max(120), role: z.string().trim().min(1).max(40), percent: z.coerce.number().min(0).max(50) }))
   .max(10)
   .default([]);
+
+const partsSchema = z
+  .array(
+    z.object({
+      method: z.enum(PART_METHODS),
+      amount: money,
+      planId: z.string().optional().nullable(),
+      installments: z.coerce.number().int().min(1).max(120).optional().nullable(),
+      feePercent: z.coerce.number().min(0).max(50).optional().nullable(),
+      firstDueDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida").optional().nullable().or(z.literal("")),
+    })
+  )
+  .max(MAX_PARTS, `No máximo ${MAX_PARTS} formas de pagamento`);
 
 const calcSchema = z.object({
   items: z
@@ -73,6 +87,8 @@ const calcSchema = z.object({
     installments: z.coerce.number().int().min(1).max(120).optional().nullable(),
     downPayment: money.optional().nullable(),
     feePercent: z.coerce.number().min(0).max(50).optional().nullable(),
+    // mais de uma forma: PIX + cartão + boleto…; com partes, os campos acima ficam de fora
+    parts: partsSchema.optional().nullable(),
   }),
 });
 
@@ -99,6 +115,20 @@ function calc(input: z.infer<typeof calcSchema>, config: PricingConfig) {
     if (e instanceof QuoteRuleError) throw new BadRequestError(e.message);
     throw e;
   }
+}
+
+/** Para salvar: além do cálculo, as formas de pagamento precisam fechar no total e não começar no passado. */
+function calcForSave(input: z.infer<typeof calcSchema>, config: PricingConfig) {
+  const c = calc(input, config);
+  if (c.payment.parts) {
+    try {
+      validateParts(c.payment.parts, c.total, todayDay());
+    } catch (e) {
+      if (e instanceof PaymentPartsError) throw new BadRequestError(e.message);
+      throw e;
+    }
+  }
+  return c;
 }
 
 const canSeeAll = (req: Request) => req.user!.permissions.includes("commercial.read.all");
@@ -396,7 +426,7 @@ router.post(
     const input = quoteSchema.parse(req.body);
     await checkRefs(req.user!.organizationId, input);
     const config = await loadPricing();
-    const c = calc(input, config);
+    const c = calcForSave(input, config);
     // Adendo: acréscimo a um contrato aceito, do mesmo cliente, numerado ORC-xxxxx-A1, A2...
     let parent: { id: string; number: string } | null = null;
     if (input.addendumOf) {
@@ -451,7 +481,7 @@ router.put(
     const input = quoteSchema.parse(req.body);
     await checkRefs(req.user!.organizationId, input);
     const config = await loadPricing();
-    const c = calc(input, config);
+    const c = calcForSave(input, config);
     // Liberação dada continua valendo se a pontuação não caiu abaixo da que foi liberada.
     const keepsApproval = cur.approvalStatus === "APPROVED" && c.score != null && cur.score != null && c.score >= Number(cur.score);
     const approvalStatus = !c.needsApproval ? "NOT_REQUIRED" : keepsApproval ? "APPROVED" : "PENDING";
@@ -502,7 +532,7 @@ router.post(
     const s = serializeQuote(cur);
     const config = await loadPricing();
     const c = calc(
-      { items: s.items, markup: s.markup, commissions: s.commissions, discount: s.discount, discountPercent: s.discountPercent, targetTotal: s.targetTotal, freight: s.freightExtra, freightPercent: s.freightPercent, taxPercent: s.taxPercent, otherCosts: s.otherCosts, payment: { ...s.payment, planId: config.financingPlans.some((p) => p.id === s.payment.planId) ? s.payment.planId : null } },
+      { items: s.items, markup: s.markup, commissions: s.commissions, discount: s.discount, discountPercent: s.discountPercent, targetTotal: s.targetTotal, freight: s.freightExtra, freightPercent: s.freightPercent, taxPercent: s.taxPercent, otherCosts: s.otherCosts, payment: { ...s.payment, planId: config.financingPlans.some((p) => p.id === s.payment.planId) ? s.payment.planId : null, parts: s.payment.parts?.map((x) => ({ ...x, planId: config.financingPlans.some((p) => p.id === x.planId) ? x.planId : null })) ?? null } },
       config
     );
     const copy = await prisma.commercialQuote.create({
@@ -876,6 +906,120 @@ router.put(
     });
     await audit(req.user!.id, "QUOTE_COMMISSIONS_ADJUSTED", cur.id, { before: cur.commissions.map((c) => ({ name: c.name, role: c.role, percent: Number(c.percent) })), after: list, finance: updated.finance });
     return ok(res, serializeQuote(updated.q), updated.finance ? `Comissões acertadas — ${updated.finance} lançamento(s) de comissão no financeiro` : "Comissões acertadas");
+  })
+);
+
+/**
+ * POST /api/commercial/quotes/:id/repayment { parts, dryRun? } — contrato aceito:
+ * o saldo que ainda não foi pago passa a ser pago nas formas novas (uma ou
+ * mais: PIX, boleto, cartão, financeira). Parcela paga fica; as em aberto,
+ * com as taxas, saem; as comissões em aberto continuam com o mesmo valor,
+ * redistribuídas sobre os recebíveis novos. Com dryRun, só mostra.
+ * Depois, gerar o contrato de novo sai como revisão (377-1) com as parcelas novas.
+ */
+// GET /api/commercial/quotes/:id/repayment — o que já foi recebido, o saldo em aberto e as parcelas em aberto hoje
+router.get(
+  "/:id/repayment",
+  requirePermission("commercial.read"),
+  asyncHandler(async (req, res) => {
+    const cur = await findQuote(req, req.params.id);
+    const rows = await prisma.financeTransaction.findMany({
+      where: { originQuoteId: cur.id, type: "RECEITA", category: CATEGORY_SALE },
+      select: { id: true, amount: true, status: true, paidAmount: true, dueDate: true, description: true },
+      orderBy: { dueDate: "asc" },
+    });
+    const locked = (r: (typeof rows)[number]) => r.status === "PAGO" || Number(r.paidAmount) > 0;
+    const paidBefore = Math.round(rows.filter(locked).reduce((s, r) => s + Number(r.amount), 0) * 100) / 100;
+    return ok(res, {
+      hasFinance: rows.length > 0,
+      total: Number(cur.total),
+      paidBefore,
+      remaining: Math.round((Number(cur.total) - paidBefore) * 100) / 100,
+      rows: rows.map((r) => ({ id: r.id, amount: Number(r.amount), dueDate: r.dueDate, description: r.description, locked: locked(r) })),
+    });
+  })
+);
+
+router.post(
+  "/:id/repayment",
+  requirePermission("commercial.manage"),
+  asyncHandler(async (req, res) => {
+    const input = z.object({ parts: partsSchema.min(1, "Inclua pelo menos uma forma de pagamento"), dryRun: z.boolean().optional() }).parse(req.body);
+    const cur = await findQuote(req, req.params.id);
+    if (cur.status !== "APPROVED") throw new BadRequestError("Só contrato aceito tem parcelas para refazer; no orçamento em aberto, mude a forma de pagamento editando o orçamento");
+    const config = await loadPricing();
+    const today = todayDay();
+    const ref = `Orçamento ${cur.number}${cur.version > 1 ? ` v${cur.version}` : ""}`;
+    const rows = await prisma.financeTransaction.findMany({
+      where: { originQuoteId: cur.id },
+      select: { id: true, type: true, category: true, amount: true, status: true, paidAmount: true, description: true, method: true, payeeUserId: true, referrerId: true, date: true, originOpportunityId: true, clientId: true, projectId: true, purchaseRef: true },
+      orderBy: { dueDate: "asc" },
+    });
+    let plan: ReturnType<typeof planRepayment>;
+    let parts: ReturnType<typeof resolveParts>;
+    try {
+      parts = resolveParts(input.parts, config.financingPlans);
+      plan = planRepayment({ total: Number(cur.total), rows: rows.map((r) => ({ ...r, amount: Number(r.amount), paidAmount: Number(r.paidAmount) })), parts, ref, today });
+    } catch (e) {
+      if (e instanceof PaymentPartsError) throw new BadRequestError(e.message);
+      throw e;
+    }
+    const summary = { paidBefore: plan.paidBefore, remaining: plan.remaining, removed: plan.removed, create: plan.create, financingFee: plan.financingFee, text: partsText(parts, brl, plan.paidBefore) };
+    if (input.dryRun) return ok(res, summary);
+
+    // a taxa muda o que sobra para a loja: resultado e pontuação andam junto
+    const delta = Math.round((Number(cur.financingFee) - plan.financingFee) * 100) / 100;
+    const cost = Number(cur.costTotal);
+    const base = rows[0];
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.financeTransaction.deleteMany({ where: { id: { in: plan.removeIds } } });
+      const group = plan.create.some((e) => e.installmentTotal) ? crypto.randomUUID() : null;
+      await tx.financeTransaction.createMany({
+        data: plan.create.map((e) => ({
+          organizationId: cur.organizationId,
+          type: e.type,
+          category: e.category,
+          amount: D2(e.amount),
+          date: base.date,
+          dueDate: dayToDate(e.dueDay),
+          description: e.description,
+          status: "PENDENTE" as const,
+          method: e.method,
+          installmentGroup: e.installmentTotal ? group : null,
+          installmentNumber: e.installmentNumber,
+          installmentTotal: e.installmentTotal,
+          originQuoteId: cur.id,
+          referrerId: e.referrerId ?? null,
+          payeeUserId: e.payeeUserId ?? null,
+          originOpportunityId: base.originOpportunityId,
+          clientId: base.clientId,
+          projectId: base.projectId,
+          purchaseRef: base.purchaseRef,
+          createdById: req.user!.id,
+        })),
+      });
+      return tx.commercialQuote.update({
+        where: { id: cur.id },
+        data: {
+          paymentParts: { parts, paidBefore: plan.paidBefore } as Prisma.InputJsonValue,
+          paymentMethod: parts[0].method,
+          installments: parts[0].installments,
+          downPayment: D2(0),
+          financingPlanId: null,
+          financingPlanName: null,
+          financingFeePercent: D2(0),
+          financingFee: D2(plan.financingFee),
+          netRevenue: D2(Number(cur.netRevenue) + delta),
+          result: D2(Number(cur.result) + delta),
+          score: cur.score != null && cost > 0 ? new Prisma.Decimal((Number(cur.score) + delta / cost).toFixed(4)) : cur.score,
+          // o texto livre antigo descreveria o pagamento antigo: o PDF passa a sair das formas novas
+          paymentTerms: null,
+        },
+        include: quoteInclude,
+      });
+    });
+    await audit(req.user!.id, "QUOTE_REPAYMENT", cur.id, { before: { method: cur.paymentMethod, installments: cur.installments, terms: cur.paymentTerms }, after: summary.text, paidBefore: plan.paidBefore, removed: plan.removed, created: plan.create.length });
+    return ok(res, serializeQuote(updated), `Pagamento refeito: ${plan.removed.receivables} parcela(s) em aberto trocada(s) por ${plan.create.filter((e) => e.type === "RECEITA").length}. Gere o contrato de novo para sair com as parcelas novas.`);
   })
 );
 

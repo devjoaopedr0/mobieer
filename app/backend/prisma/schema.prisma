@@ -2161,6 +2161,9 @@ model CommercialQuote {
   taxPercent          Decimal       @default(0) @db.Decimal(6, 2)
   taxAmount           Decimal       @default(0) @db.Decimal(14, 2)
   paymentMethod       String        @default("AVISTA")
+  // pagamento em mais de uma forma (payment-parts.rules): [{ method, amount, installments, feePercent, planId, planName, firstDueDay }];
+  // vazio = uma forma só (os campos acima). paidBefore: o que já tinha sido recebido quando as parcelas em aberto foram refeitas
+  paymentParts        Json?
   financingPlanId     String?
   financingPlanName   String?
   installments        Int           @default(1)

@@ -4,6 +4,7 @@ import { nextQuoteSequence } from "../templates/contract-number";
 import { brl } from "../templates/contract.service";
 import { normalizePricing, paymentText, type PaymentMethod, type PricingConfig, type QuoteCalc } from "./quote.rules";
 import { quoteModelPdf } from "./quote.pdf";
+import { readStoredParts } from "./payment-parts.rules";
 import { splitCityFromAddress } from "../aftersales/warranty-manual.rules";
 
 export const PRICING_SETTING = "commercial.pricing";
@@ -102,6 +103,9 @@ export function serializeQuote(q: QuoteRow) {
       downPayment: n(q.downPayment),
       feePercent: n(q.financingFeePercent),
       financingFee: n(q.financingFee),
+      /** mais de uma forma (null = uma forma só); paidBefore: já recebido quando as parcelas em aberto foram refeitas */
+      parts: readStoredParts(q.paymentParts)?.parts ?? null,
+      paidBefore: readStoredParts(q.paymentParts)?.paidBefore ?? 0,
     },
     netRevenue: n(q.netRevenue),
     result: n(q.result),
@@ -144,6 +148,8 @@ export function calcToData(c: QuoteCalc) {
     downPayment: D(c.payment.downPayment),
     financingFeePercent: D(c.payment.feePercent),
     financingFee: D(c.payment.financingFee),
+    // mais de uma forma: as partes; uma forma só: vazio (DbNull limpa o que tinha)
+    paymentParts: c.payment.parts?.length ? ({ parts: c.payment.parts, paidBefore: 0 } as Prisma.InputJsonValue) : Prisma.DbNull,
     netRevenue: D(c.netRevenue),
     result: D(c.result),
     score: c.score == null ? null : new Prisma.Decimal(c.score.toFixed(4)),
