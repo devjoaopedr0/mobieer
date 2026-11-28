@@ -7,6 +7,7 @@ import { apiDelete, apiDownload, apiGet, apiPatch, apiPost, apiPut } from "@/ser
 import { errorMessage } from "@/lib/errors";
 import { QuoteContractButton } from "@/components/quote-contract";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { PaymentPartsEditor, emptyPart, partsFromSaved, partsPayload, type PartForm, type PaymentPart } from "@/components/payment-parts";
 import { useAuth } from "@/hooks/use-auth";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -70,7 +71,7 @@ type Quote = {
   taxPercent?: number;
   taxAmount?: number;
   otherCosts: number;
-  payment: { method: PaymentMethod; planId: string | null; planName: string | null; installments: number; downPayment: number; feePercent: number; financingFee: number };
+  payment: { method: PaymentMethod; planId: string | null; planName: string | null; installments: number; downPayment: number; feePercent: number; financingFee: number; parts?: PaymentPart[] | null; paidBefore?: number };
   result: number;
   marginPercent: number | null;
   score: number | null;
@@ -109,7 +110,7 @@ type Calc = {
   /** total sem os itens especiais (base da comissão) e a parte dos especiais */
   commissionBase?: number;
   specialTotal?: number;
-  payment: { method: PaymentMethod; planName: string | null; downPayment: number; financed: number; installments: number; installmentValue: number; feePercent: number; financingFee: number };
+  payment: { method: PaymentMethod; planName: string | null; downPayment: number; financed: number; installments: number; installmentValue: number; feePercent: number; financingFee: number; parts?: PaymentPart[] | null; unassigned?: number };
   netRevenue: number;
   result: number;
   marginPercent: number | null;
@@ -284,6 +285,9 @@ type Form = {
   notes: string;
   futureSale: boolean;
   futureReleaseDate: string;
+  /** pagamento em mais de uma forma (PIX + cartão + boleto…) */
+  splitPayment: boolean;
+  parts: PartForm[];
 };
 
 const emptyItem = (): ItemForm => ({ room: "", description: "", quantity: "1", unitCost: "", special: null, included: true, corpo: "", porta: "", puxador: "", complemento: "", modelo: "" });
@@ -316,6 +320,8 @@ function fromQuote(q: Quote): Form {
     notes: q.notes ?? "",
     futureSale: Boolean(q.futureSale),
     futureReleaseDate: q.futureReleaseDate ? q.futureReleaseDate.slice(0, 10) : "",
+    splitPayment: !!q.payment.parts?.length,
+    parts: partsFromSaved(q.payment.parts),
   };
 }
 
@@ -345,6 +351,7 @@ function toPayload(f: Form, roleLabel: (role: string) => string, addendumOf?: st
       installments: parse(f.installments) || 1,
       downPayment: parse(f.downPayment),
       feePercent: parse(f.feePercent),
+      parts: f.splitPayment && f.parts.length ? partsPayload(f.parts) : null,
     },
     paymentTerms: f.paymentTerms || null,
     deliveryText: f.deliveryText.trim() || null,
@@ -422,6 +429,8 @@ function QuoteEditor({ quote, config }: { quote: Quote | null; config: PricingCo
           notes: "",
           futureSale: false,
           futureReleaseDate: "",
+          splitPayment: false,
+          parts: [],
         }
   );
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
@@ -780,11 +789,50 @@ function QuoteEditor({ quote, config }: { quote: Quote | null; config: PricingCo
                 <p className="text-xs text-muted-foreground">A comissão é acrescentada ao preço: pagas as comissões, sobra o custo × mark-up. Itens especiais (metalon, vidro…) não pagam comissão.</p>
               </CardContent>
             </Card>
+
+            <RtCalculator
+              canEdit={canEdit}
+              referrers={referrers.data?.data ?? []}
+              referrerId={form.referrerId}
+              line={form.commissions.find((c) => c.role === RT_ROLE) ?? null}
+              onPick={pickReferrer}
+              onPercent={(percent) => set("commissions", form.commissions.map((c) => (c.role === RT_ROLE ? { ...c, percent } : c)))}
+              base={commissionBase}
+              subtotal={calc?.subtotal ?? quote?.subtotal ?? 0}
+              total={calc?.total ?? quote?.total ?? 0}
+              otherPercent={(calc?.commissionPercent ?? 0) + (calc?.freightPercent ?? 0) + (calc?.taxPercent ?? 0)}
+              installments={calc?.payment.parts?.reduce((s, p) => s + p.installments, 0) ?? (calc ? (calc.payment.downPayment > 0 ? 1 : 0) + Math.max(1, calc.payment.installments) : 1)}
+            />
           </div>
 
           <Card>
             <CardHeader className="py-3"><CardTitle className="text-base">Negociação e condições</CardTitle></CardHeader>
             <CardContent className="grid gap-3 sm:grid-cols-4">
+              <label className="flex items-center gap-2 text-sm font-medium sm:col-span-4">
+                <input
+                  type="checkbox"
+                  disabled={!canEdit}
+                  checked={form.splitPayment}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    // ligar: começa com uma forma no valor total; desligar: volta para a forma única
+                    setForm((f) => ({ ...f, splitPayment: on, parts: on && !f.parts.length ? [emptyPart("PIX", calc?.total ?? quote?.total ?? 0)] : f.parts }));
+                  }}
+                />
+                Dividir em mais de uma forma de pagamento (ex.: parte no PIX, parte no cartão, o resto no boleto)
+              </label>
+              {form.splitPayment ? (
+                <div className="sm:col-span-4">
+                  <PaymentPartsEditor
+                    parts={form.parts}
+                    onChange={(parts) => set("parts", parts)}
+                    total={calc?.total ?? quote?.total ?? 0}
+                    plans={config.financingPlans}
+                    disabled={!canEdit}
+                    today={new Date().toLocaleDateString("en-CA", { timeZone: "America/Fortaleza" })}
+                  />
+                </div>
+              ) : (<>
               <Field label="Forma">
                 <Select disabled={!canEdit} value={form.method} onValueChange={(v) => pickMethod(v as PaymentMethod)}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
@@ -811,6 +859,7 @@ function QuoteEditor({ quote, config }: { quote: Quote | null; config: PricingCo
                   )}
                 </>
               )}
+              </>)}
               <Field label="Condição de pagamento no PDF (texto livre — vazio usa a forma escolhida acima)" className="sm:col-span-4">
                 <Textarea disabled={!canEdit} rows={2} maxLength={1000} placeholder="Ex.: Entrada de 30% no fechamento e saldo em 10x no boleto" value={form.paymentTerms} onChange={(e) => set("paymentTerms", e.target.value)} />
               </Field>
@@ -878,6 +927,85 @@ function QuoteEditor({ quote, config }: { quote: Quote | null; config: PricingCo
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * Aba da RT (reserva técnica do arquiteto/parceiro) dentro do orçamento: escolhe
+ * o indicador, informa o % ou o valor que ele deve receber e vê quanto isso
+ * pesa no preço do cliente. A RT é uma linha das comissões ("por dentro"): o
+ * preço sobe para que, paga a RT, sobre o mesmo para a loja. Fica fora da base
+ * o que for item especial.
+ */
+function RtCalculator(p: {
+  canEdit: boolean;
+  referrers: Referrer[];
+  referrerId: string;
+  line: CommissionForm | null;
+  onPick: (id: string) => void;
+  onPercent: (percent: string) => void;
+  base: number;
+  subtotal: number;
+  total: number;
+  /** soma dos % que entram no preço (comissões, já com a RT, + frete + imposto) */
+  otherPercent: number;
+  installments: number;
+}) {
+  const [mode, setMode] = useState<"PERCENT" | "VALUE">("PERCENT");
+  const [wanted, setWanted] = useState("");
+  const pct = p.line ? parse(p.line.percent) : 0;
+  const value = Math.round(p.base * pct) / 100;
+  // preço sem a RT: tira o % dela do "por dentro" (aproximado: desconto e itens especiais sem comissão mudam um pouco)
+  const S = p.otherPercent;
+  const priceWithout = pct > 0 && S < 100 ? Math.round(((p.total * (1 - S / 100)) / (1 - (S - pct) / 100)) * 100) / 100 : p.total;
+  const weight = Math.max(0, Math.round((p.total - priceWithout) * 100) / 100);
+  const applyValue = (v: string) => {
+    setWanted(v);
+    const n = parse(v);
+    if (p.base > 0 && n >= 0) p.onPercent(toField(Math.min(50, Math.round((n / p.base) * 10000) / 100)));
+  };
+  return (
+    <Card>
+      <CardHeader className="py-3"><CardTitle className="text-base">Reserva técnica (RT)</CardTitle></CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <Field label="Arquiteto / parceiro">
+          <Select disabled={!p.canEdit} value={p.referrerId || "NONE"} onValueChange={(v) => p.onPick(v === "NONE" ? "" : v)}>
+            <SelectTrigger><SelectValue placeholder="Sem indicador" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="NONE">Sem RT</SelectItem>
+              {p.referrers.map((r) => <SelectItem key={r.id} value={r.id}>{r.name}{r.defaultRtPercent ? ` · ${String(r.defaultRtPercent).replace(".", ",")}%` : ""}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </Field>
+        {!p.line ? (
+          <p className="text-xs text-muted-foreground">Escolha o arquiteto/parceiro para calcular a RT deste orçamento.</p>
+        ) : (
+          <>
+            <div className="flex w-fit overflow-hidden rounded-md border text-xs">
+              {([["PERCENT", "Informar %"], ["VALUE", "Informar valor (R$)"]] as const).map(([m, l]) => (
+                <button key={m} type="button" className={cn("px-2.5 py-1", mode === m ? "bg-primary text-primary-foreground" : "hover:bg-muted")} onClick={() => { setMode(m); setWanted(m === "VALUE" ? toField(value) : ""); }}>{l}</button>
+              ))}
+            </div>
+            {mode === "PERCENT" ? (
+              <Field label="RT (%)"><Input disabled={!p.canEdit} inputMode="decimal" placeholder="5" value={p.line.percent} onChange={(e) => p.onPercent(e.target.value)} /></Field>
+            ) : (
+              <Field label="Quanto o arquiteto deve receber (R$)"><Input disabled={!p.canEdit} inputMode="decimal" placeholder="0,00" value={wanted} onChange={(e) => applyValue(e.target.value)} /></Field>
+            )}
+            <dl className="space-y-1 rounded-md bg-muted/50 p-3">
+              <div className="flex justify-between"><dt className="text-muted-foreground">Base (total sem itens especiais)</dt><dd className="tabular-nums">{formatCurrency(p.base)}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted-foreground">RT</dt><dd className="tabular-nums">{String(pct).replace(".", ",")}%</dd></div>
+              <div className="flex justify-between font-semibold"><dt>Arquiteto recebe</dt><dd className="tabular-nums">{formatCurrency(value)}</dd></div>
+              {p.installments > 1 && value > 0 && (
+                <div className="flex justify-between text-xs"><dt className="text-muted-foreground">Conforme a loja recebe ({p.installments} parcelas)</dt><dd className="tabular-nums">~{formatCurrency(Math.round((value / p.installments) * 100) / 100)} cada</dd></div>
+              )}
+              <div className="flex justify-between border-t pt-1"><dt className="text-muted-foreground">Preço do cliente sem RT (aprox.)</dt><dd className="tabular-nums">{formatCurrency(priceWithout)}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted-foreground">A RT acrescenta ao preço</dt><dd className="tabular-nums">{formatCurrency(weight)}</dd></div>
+            </dl>
+            <p className="text-xs text-muted-foreground">A RT entra no preço como as comissões e é paga ao arquiteto conforme a loja recebe. Também aparece na lista de comissões acima.</p>
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -1095,6 +1223,7 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
             {quote.status === "APPROVED" && can("commercial.manage") && (
               <Button size="sm" variant="outline" onClick={() => setCompetence((quote.competenceDate ?? new Date().toISOString()).slice(0, 10))}>Transferir competência</Button>
             )}
+            {quote.status === "APPROVED" && can("commercial.manage") && <RepaymentButton quote={quote} onChanged={onChanged} />}
             {quote.status === "APPROVED" && canAccept && (
               <Button size="sm" variant="ghost" className="text-destructive" disabled={run.isPending} onClick={() => run.mutate("cancelContract")}>Cancelar contrato</Button>
             )}
@@ -1252,6 +1381,105 @@ export function AcceptDialog(props: { quoteId: string; commissions: Quote["commi
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * Contrato aceito: o saldo que ainda não foi pago passa a ser pago em outra(s)
+ * forma(s). Parcelas pagas ficam; a prévia mostra o que entra no financeiro
+ * antes de gravar.
+ */
+function RepaymentButton({ quote, onChanged }: { quote: Quote; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [parts, setParts] = useState<PartForm[]>([]);
+  type Planned = { type: "RECEITA" | "DESPESA"; category: string; amount: number; dueDay: string; description: string };
+  type Preview = { paidBefore: number; remaining: number; removed: { receivables: number; fees: number; commissions: number }; create: Planned[]; financingFee: number; text: string };
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const qc = useQueryClient();
+  const config = useQuery({ queryKey: ["quotes", "config"], queryFn: () => apiGet<{ data: PricingConfig }>("/commercial/quotes/config"), enabled: open });
+  const state = useQuery({
+    queryKey: ["quote-repayment", quote.id],
+    queryFn: () => apiGet<{ data: { hasFinance: boolean; total: number; paidBefore: number; remaining: number; rows: { id: string; amount: number; dueDate: string; description: string | null; locked: boolean }[] } }>(`/commercial/quotes/${quote.id}/repayment`),
+    enabled: open,
+    staleTime: 0,
+  });
+  const s = state.data?.data;
+  useEffect(() => {
+    if (open && s && !parts.length && s.remaining > 0) setParts([emptyPart("PIX", s.remaining)]);
+  }, [open, s, parts.length]);
+  const send = useMutation({
+    mutationFn: (dryRun: boolean) => apiPost<{ data: Preview; message: string }>(`/commercial/quotes/${quote.id}/repayment`, { parts: partsPayload(parts), dryRun }),
+    onSuccess: (r, dryRun) => {
+      if (dryRun) return setPreview(r.data);
+      toast.success(r.message);
+      setOpen(false);
+      setParts([]);
+      setPreview(null);
+      qc.invalidateQueries({ queryKey: ["quote-repayment", quote.id] });
+      onChanged();
+    },
+    onError: (e) => toast.error(errorMessage(e, "Não foi possível refazer o pagamento")),
+  });
+  const close = () => { setOpen(false); setParts([]); setPreview(null); };
+  return (
+    <>
+      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>Alterar pagamento das parcelas em aberto</Button>
+      <Dialog open={open} onOpenChange={(v) => !v && close()}>
+        <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+          <DialogHeader><DialogTitle>Alterar pagamento — {quote.number}{quote.version > 1 ? ` v${quote.version}` : ""}</DialogTitle></DialogHeader>
+          {state.isLoading || !s ? (
+            <p className="text-sm text-muted-foreground">Carregando…</p>
+          ) : !s.hasFinance ? (
+            <p className="text-sm">As parcelas deste contrato não foram lançadas no financeiro. Lance no aceite (ou ajuste no financeiro) antes de refazer o pagamento.</p>
+          ) : s.remaining <= 0 ? (
+            <p className="text-sm">Todas as parcelas deste contrato já foram pagas.</p>
+          ) : (
+            <div className="space-y-4 text-sm">
+              <div className="grid gap-2 sm:grid-cols-3">
+                <div className="rounded-md bg-muted p-2"><p className="text-xs text-muted-foreground">Total do contrato</p><p className="font-semibold">{formatCurrency(s.total)}</p></div>
+                <div className="rounded-md bg-muted p-2"><p className="text-xs text-muted-foreground">Já recebido (fica como está)</p><p className="font-semibold">{formatCurrency(s.paidBefore)}</p></div>
+                <div className="rounded-md bg-primary/10 p-2"><p className="text-xs text-muted-foreground">Saldo a refazer</p><p className="font-semibold">{formatCurrency(s.remaining)}</p></div>
+              </div>
+              <details className="rounded-md border p-2">
+                <summary className="cursor-pointer text-xs font-medium">Parcelas de hoje ({s.rows.length})</summary>
+                <ul className="mt-2 divide-y text-xs">
+                  {s.rows.map((r) => (
+                    <li key={r.id} className="flex justify-between gap-2 py-1">
+                      <span className={cn("min-w-0 truncate", r.locked && "text-muted-foreground")}>{r.description}{r.locked ? " · paga (fica)" : " · em aberto (sai)"}</span>
+                      <span className="shrink-0 tabular-nums">{dayBR(r.dueDate)} · {formatCurrency(r.amount)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+              <div className="space-y-1">
+                <p className="font-medium">Como o saldo vai ser pago</p>
+                <PaymentPartsEditor parts={parts} onChange={(p) => { setParts(p); setPreview(null); }} total={s.remaining} plans={config.data?.data.financingPlans ?? []} today={new Date().toLocaleDateString("en-CA", { timeZone: "America/Fortaleza" })} />
+              </div>
+              {preview && (
+                <div className="space-y-2 rounded-md border border-primary/30 bg-primary/5 p-3">
+                  <p className="font-medium">Como fica: {preview.text}</p>
+                  <p className="text-xs text-muted-foreground">
+                    Saem {preview.removed.receivables} parcela(s) em aberto, {preview.removed.fees} taxa(s) e {preview.removed.commissions} lançamento(s) de comissão em aberto. As comissões continuam com o mesmo valor, agora acompanhando as parcelas novas.
+                  </p>
+                  <FinanceList rows={preview.create.map((e, i) => ({ key: String(i), type: e.type, description: e.description, day: e.dueDay, amount: e.amount }))} />
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground">Depois de gravar, gere o contrato de novo: ele sai como revisão (ex.: 377-1) com as parcelas novas e o aviso de que substitui o anterior.</p>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={close}>Cancelar</Button>
+            {s?.hasFinance && s.remaining > 0 && (
+              preview ? (
+                <Button disabled={send.isPending} onClick={() => send.mutate(false)}>{send.isPending ? "Gravando…" : "Gravar novo pagamento"}</Button>
+              ) : (
+                <Button disabled={send.isPending || !parts.length} onClick={() => send.mutate(true)}>{send.isPending ? "Calculando…" : "Ver como fica"}</Button>
+              )
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 

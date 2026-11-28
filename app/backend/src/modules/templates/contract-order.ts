@@ -9,6 +9,7 @@ import { BRAND, PAGE, brandOneLine, brandTable, ensureSpace } from "../../lib/br
 import { prisma } from "../../prisma";
 import { NotFoundError } from "../../utils/ApiError";
 import { CATEGORY_SALE, planFinance } from "../commercial/quote.finance";
+import { readStoredParts } from "../commercial/payment-parts.rules";
 import { PAYMENT_LABEL, ambCode, obsLabel, paymentText, quoteObservations, type PaymentMethod } from "../commercial/quote.rules";
 import { loadPricing } from "../commercial/quote.service";
 
@@ -50,6 +51,12 @@ export function installmentLabels(rows: { installmentNumber: number | null; isDo
   return rows.map((r) => (r.isDown ? "ENTRADA" : r.installmentNumber ? `PARC ${r.installmentNumber}` : "SALDO"));
 }
 
+/** "Orçamento ORC-1 — boleto 2/5 (forma 2)" → "BOLETO 2/5": o que vem depois do último travessão, sem a "(forma N)". */
+export function partLabel(description: string): string {
+  const tail = description.split(" — ").pop() ?? description;
+  return tail.replace(/\s*\(forma \d+\)$/, "").replace(/^repasse /, "").trim().toUpperCase();
+}
+
 export async function loadContractOrder(organizationId: string, quoteId: string): Promise<ContractOrder> {
   const q = await prisma.commercialQuote.findFirst({
     where: { id: quoteId, organizationId },
@@ -64,20 +71,22 @@ export async function loadContractOrder(organizationId: string, quoteId: string)
   const downPayment = num(q.downPayment);
 
   // parcelas: as que o aceite lançou no financeiro; antes disso, o plano do orçamento
+  const stored = readStoredParts(q.paymentParts);
   const posted = await prisma.financeTransaction.findMany({
     where: { originQuoteId: q.id, type: "RECEITA", category: CATEGORY_SALE },
     orderBy: [{ dueDate: "asc" }, { installmentNumber: "asc" }],
     select: { amount: true, dueDate: true, installmentNumber: true, description: true },
   });
   const plan = posted.length
-    ? posted.map((p) => ({ amount: num(p.amount), due: p.dueDate, installmentNumber: p.installmentNumber, isDown: /— entrada/.test(p.description ?? "") }))
+    ? posted.map((p) => ({ amount: num(p.amount), due: p.dueDate, installmentNumber: p.installmentNumber, isDown: /— entrada/.test(p.description ?? ""), description: p.description ?? "" }))
     : planFinance(
-        { number: q.number, version: q.version, total, payment: { method, planName: q.financingPlanName, installments: q.installments, downPayment, feePercent: num(q.financingFeePercent) }, commissions: [] },
+        { number: q.number, version: q.version, total, payment: { method, planName: q.financingPlanName, installments: q.installments, downPayment, feePercent: num(q.financingFeePercent), parts: stored?.parts ?? null }, commissions: [] },
         (q.approvedAt ?? new Date()).toISOString().slice(0, 10)
       )
         .filter((e) => e.type === "RECEITA")
-        .map((e) => ({ amount: e.amount, due: dayDate(e.dueDay), installmentNumber: e.installmentNumber, isDown: /— entrada/.test(e.description) }));
-  const labels = installmentLabels(plan);
+        .map((e) => ({ amount: e.amount, due: dayDate(e.dueDay), installmentNumber: e.installmentNumber, isDown: /— entrada/.test(e.description), description: e.description }));
+  // mais de uma forma: o rótulo diz a forma de cada parcela ("PIX", "BOLETO 1/5", "CARTÃO 2/10"), senão ENTRADA/PARC n
+  const labels = stored ? plan.map((p) => partLabel(p.description)) : installmentLabels(plan);
 
   const financed = Math.max(0, total - downPayment);
   return {
@@ -104,10 +113,10 @@ export async function loadContractOrder(organizationId: string, quoteId: string)
     condition:
       q.paymentTerms?.trim() ||
       paymentText(
-        { method, planId: q.financingPlanId, planName: q.financingPlanName, downPayment, financed, installments: q.installments, installmentValue: q.installments > 0 ? Math.round((financed / q.installments) * 100) / 100 : 0, feePercent: num(q.financingFeePercent), financingFee: num(q.financingFee) },
+        { method, planId: q.financingPlanId, planName: q.financingPlanName, downPayment, financed, installments: q.installments, installmentValue: q.installments > 0 ? Math.round((financed / q.installments) * 100) / 100 : 0, feePercent: num(q.financingFeePercent), financingFee: num(q.financingFee), parts: stored?.parts ?? null, paidBefore: stored?.paidBefore ?? 0 },
         brl
       ),
-    method: PAYMENT_LABEL[method] ?? q.paymentMethod,
+    method: stored && stored.parts.length > 1 ? "Mais de uma forma" : PAYMENT_LABEL[method] ?? q.paymentMethod,
     installments: plan.map((p, i) => ({ label: labels[i], due: p.due, amount: p.amount })),
     deliveryText: q.deliveryText?.trim() || doc.deliveryText,
     deliveryDays,

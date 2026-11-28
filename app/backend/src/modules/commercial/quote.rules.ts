@@ -11,6 +11,8 @@
  * configurado, o orçamento só segue com liberação.
  */
 
+import { PaymentPartsError, partsFee, partsText, resolveParts, unassigned, type PartInput, type PaymentPart } from "./payment-parts.rules";
+
 export const PAYMENT_METHODS = ["AVISTA", "PIX", "BOLETO", "CARTAO", "FINANCEIRA", "PIX_BOLETO", "PIX_CARTAO", "PIX_FINANCEIRA"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export const PAYMENT_LABEL: Record<PaymentMethod, string> = {
@@ -199,6 +201,8 @@ export type PaymentInput = {
   downPayment?: number | null;
   /** % retido; vem do plano, mas pode ser informado quando não há plano. */
   feePercent?: number | null;
+  /** pagamento em mais de uma forma: com partes, elas mandam (payment-parts.rules) e os campos acima ficam de fora */
+  parts?: PartInput[] | null;
 };
 /** Como o saldo (o que não é entrada) é pago: "PIX_BOLETO" → "BOLETO". */
 export type SettlementMethod = "AVISTA" | "PIX" | "BOLETO" | "CARTAO" | "FINANCEIRA";
@@ -308,20 +312,30 @@ export function computeQuote(input: QuoteInput, config: PricingConfig) {
     .map((c) => ({ userId: c.userId ?? null, referrerId: c.referrerId ?? null, name: c.name.trim(), role: c.role, percent: r2(c.percent), amount: r2((commissionBase * c.percent) / 100) }));
   const commissionTotal = r2(commissions.reduce((s, c) => s + c.amount, 0));
 
-  // Pagamento: entrada + o restante no plano escolhido.
-  const plan = input.payment.planId ? config.financingPlans.find((p) => p.id === input.payment.planId) ?? null : null;
-  if (input.payment.planId && !plan) throw new QuoteRuleError("Plano de pagamento não encontrado nas configurações");
+  // Pagamento em mais de uma forma: as partes mandam; a primeira dá a "forma" do orçamento nas listas.
+  let parts: PaymentPart[] | null = null;
+  if (input.payment.parts?.length) {
+    try {
+      parts = resolveParts(input.payment.parts, config.financingPlans);
+    } catch (e) {
+      if (e instanceof PaymentPartsError) throw new QuoteRuleError(e.message);
+      throw e;
+    }
+  }
+  // Uma forma só: entrada + o restante no plano escolhido.
+  const plan = !parts && input.payment.planId ? config.financingPlans.find((p) => p.id === input.payment.planId) ?? null : null;
+  if (!parts && input.payment.planId && !plan) throw new QuoteRuleError("Plano de pagamento não encontrado nas configurações");
   // o plano manda na forma do saldo; a forma combinada (entrada no PIX) é mantida quando o saldo é o mesmo do plano
-  const chosen = input.payment.method;
+  const chosen: PaymentMethod = parts ? parts[0].method : input.payment.method;
   const method: PaymentMethod = plan ? (settlementOf(chosen) === plan.method ? chosen : plan.method) : chosen;
   const settle = settlementOf(method);
-  const downPayment = Math.min(r2(pos(input.payment.downPayment)), total);
+  const downPayment = parts ? 0 : Math.min(r2(pos(input.payment.downPayment)), total);
   if (plan?.requiresDownPayment && downPayment <= 0) throw new QuoteRuleError(`${plan.name} exige entrada`);
   const financed = r2(total - downPayment);
-  const installments = plan?.installments ?? (settle === "AVISTA" || settle === "PIX" ? 1 : Math.max(1, Math.floor(input.payment.installments ?? 1)));
-  const feePercent = settle === "CARTAO" || settle === "FINANCEIRA" ? r2(plan?.feePercent ?? pos(input.payment.feePercent)) : 0;
-  const financingFee = r2((financed * feePercent) / 100);
-  const installmentValue = financed > 0 ? r2(financed / installments) : 0;
+  const installments = parts ? parts[0].installments : plan?.installments ?? (settle === "AVISTA" || settle === "PIX" ? 1 : Math.max(1, Math.floor(input.payment.installments ?? 1)));
+  const feePercent = parts ? 0 : settle === "CARTAO" || settle === "FINANCEIRA" ? r2(plan?.feePercent ?? pos(input.payment.feePercent)) : 0;
+  const financingFee = parts ? partsFee(parts) : r2((financed * feePercent) / 100);
+  const installmentValue = parts ? 0 : financed > 0 ? r2(financed / installments) : 0;
 
   // O que fica para a loja e o que sobra depois de tudo.
   const netRevenue = r2(total - financingFee);
@@ -367,6 +381,9 @@ export function computeQuote(input: QuoteInput, config: PricingConfig) {
       installmentValue,
       feePercent,
       financingFee,
+      /** pagamento em mais de uma forma (null = uma forma só) e quanto falta distribuir (negativo = passou) */
+      parts,
+      unassigned: parts ? unassigned(parts, total) : 0,
     },
     netRevenue,
     result,
@@ -394,7 +411,12 @@ export function quoteRooms(items: { room?: string | null; description: string }[
 }
 
 /** Texto da condição de pagamento para o PDF e o contrato. */
-export function paymentText(p: QuoteCalc["payment"], brl: (n: number) => string): string {
+export function paymentText(
+  p: Omit<QuoteCalc["payment"], "parts" | "unassigned"> & { parts?: PaymentPart[] | null; paidBefore?: number },
+  brl: (n: number) => string
+): string {
+  // mais de uma forma: uma por linha (e o que já tinha sido recebido, quando as parcelas foram refeitas)
+  if (p.parts?.length) return partsText(p.parts, brl, p.paidBefore ?? 0);
   const entrada = p.downPayment > 0 ? `Entrada de ${brl(p.downPayment)} + ` : "";
   if (p.financed <= 0) return `À vista: ${brl(p.downPayment)}`;
   if (p.method === "AVISTA" || p.method === "PIX") return `${PAYMENT_LABEL[p.method]}: ${brl(p.financed)}`;
