@@ -1158,7 +1158,8 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
   const released = quote.approval.status === "NOT_REQUIRED" || quote.approval.status === "APPROVED";
   const manage = can("commercial.quotes.manage");
   // liberar e registrar/desfazer o aceite: só o perfil "Liberação de orçamento"
-  const canAccept = can("commercial.quotes.accept");
+  // perfil de liberação: desfaz o aceite, muda comissões no aceite e pode não lançar no financeiro
+  const fullAccept = can("commercial.quotes.accept");
   const approvers = useQuery({
     queryKey: ["quotes", "approvers"],
     queryFn: () => apiGet<{ data: { id: string; name: string }[] }>("/commercial/quotes/approvers").then((r) => r.data),
@@ -1246,7 +1247,7 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
             )}
             {!["APPROVED", "REJECTED", "CANCELLED"].includes(quote.status) && (
               <div className="grid grid-cols-2 gap-2">
-                <Button size="sm" variant="outline" className="text-success" disabled={!released || !canAccept || run.isPending} title={canAccept ? undefined : `Só ${approverNames} registra o aceite`} onClick={() => setAccepting(true)}>Cliente aceitou</Button>
+                <Button size="sm" variant="outline" className="text-success" disabled={!released || run.isPending} onClick={() => setAccepting(true)}>Cliente aceitou</Button>
                 <Button size="sm" variant="outline" className="text-destructive" disabled={run.isPending} onClick={() => run.mutate("rejected")}>Cliente recusou</Button>
               </div>
             )}
@@ -1259,7 +1260,7 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
               </p>
             )}
             {/* contrato sem sair do comercial: gera do modelo e manda para a assinatura */}
-            {quote.status === "APPROVED" && can("documents.manage") && <QuoteContractButton quote={quote} />}
+            {quote.status === "APPROVED" && (can("documents.manage") || quote.kind !== "ADENDO") && <QuoteContractButton quote={quote} />}
             {quote.status === "APPROVED" && quote.kind !== "ADENDO" && (
               <Button size="sm" variant="outline" onClick={() => navigate(`/comercial/orcamentos/novo?clientId=${quote.client.id}&addendumOf=${quote.id}${quote.opportunity ? `&opportunityId=${quote.opportunity.id}` : ""}`)}>
                 <Plus className="mr-1 h-4 w-4" /> Adendo
@@ -1274,7 +1275,7 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
               <Button size="sm" variant="outline" onClick={() => setCompetence((quote.competenceDate ?? new Date().toISOString()).slice(0, 10))}>Transferir competência</Button>
             )}
             {quote.status === "APPROVED" && can("commercial.manage") && <RepaymentButton quote={quote} onChanged={onChanged} />}
-            {quote.status === "APPROVED" && canAccept && (
+            {quote.status === "APPROVED" && fullAccept && (
               <Button size="sm" variant="ghost" className="text-destructive" disabled={run.isPending} onClick={() => run.mutate("cancelContract")}>Cancelar contrato</Button>
             )}
             {/* orçamento que não vai sair: fica no sistema (com o número) e sai das possibilidades de venda */}
@@ -1309,7 +1310,7 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
         </Dialog>
       )}
       {accepting && (
-        <AcceptDialog quoteId={quote.id} commissions={quote.commissions} total={quote.commissionBase ?? quote.total} withFinance={withFinance} setWithFinance={setWithFinance} pending={run.isPending} onConfirm={(adjust) => { acceptAdjust.current = adjust; run.mutate("accepted"); }} onClose={() => setAccepting(false)} />
+        <AcceptDialog full={fullAccept} quoteId={quote.id} commissions={quote.commissions} total={quote.commissionBase ?? quote.total} withFinance={withFinance} setWithFinance={setWithFinance} pending={run.isPending} onConfirm={(adjust) => { acceptAdjust.current = adjust; run.mutate("accepted"); }} onClose={() => setAccepting(false)} />
       )}
 
       <Dialog open={deciding !== null} onOpenChange={(o) => !o && setDeciding(null)}>
@@ -1331,7 +1332,7 @@ const COMMISSION_CATEGORIES = ["Comissão de venda", "Reserva técnica"];
 const parseMoney = (s: string) => Number(s.replace(/\./g, "").replace(",", "."));
 
 /** total: a base da comissão (o total do contrato sem os itens especiais). */
-export function AcceptDialog(props: { quoteId: string; commissions: Quote["commissions"]; total: number; withFinance: boolean; setWithFinance: (v: boolean) => void; pending: boolean; onConfirm: (adjust: FinanceAdjust) => void; onClose: () => void }) {
+export function AcceptDialog(props: { /** perfil de liberação: pode mudar comissões e não lançar no financeiro */ full: boolean; quoteId: string; commissions: Quote["commissions"]; total: number; withFinance: boolean; setWithFinance: (v: boolean) => void; pending: boolean; onConfirm: (adjust: FinanceAdjust) => void; onClose: () => void }) {
   const plan = useQuery({ queryKey: ["quote-finance-preview", props.quoteId], queryFn: () => apiGet<{ data: PlannedEntry[] }>(`/commercial/quotes/${props.quoteId}/finance-preview`), staleTime: 0 });
   // % de cada comissão, que dá para acertar aqui antes de lançar
   const [percents, setPercents] = useState<Record<number, string>>({});
@@ -1380,7 +1381,7 @@ export function AcceptDialog(props: { quoteId: string; commissions: Quote["commi
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader><DialogTitle>Cliente aceitou o orçamento</DialogTitle></DialogHeader>
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={props.withFinance} onChange={(e) => props.setWithFinance(e.target.checked)} />
+          <input type="checkbox" disabled={!props.full} checked={props.withFinance} onChange={(e) => props.setWithFinance(e.target.checked)} />
           Lançar parcelas, taxas e comissões no financeiro
         </label>
         {props.commissions.length > 0 && (
@@ -1390,17 +1391,17 @@ export function AcceptDialog(props: { quoteId: string; commissions: Quote["commi
               <div key={k} className="grid grid-cols-[minmax(0,1fr)_72px_96px] items-center gap-2 text-sm">
                 <span className="truncate">{c.name}</span>
                 <span className="flex items-center gap-1">
-                  <Input inputMode="decimal" aria-label={`% de ${c.name}`} className="h-8 text-right" value={percents[k] ?? String(c.percent).replace(".", ",")} onChange={(e) => setPercents((p) => ({ ...p, [k]: e.target.value }))} />%
+                  <Input inputMode="decimal" disabled={!props.full} aria-label={`% de ${c.name}`} className="h-8 text-right" value={percents[k] ?? String(c.percent).replace(".", ",")} onChange={(e) => setPercents((p) => ({ ...p, [k]: e.target.value }))} />%
                 </span>
                 <span className="text-right tabular-nums">{formatCurrency((props.total * percentOf(k)) / 100)}</span>
               </div>
             ))}
-            <p className="text-xs text-muted-foreground">Mudar o % não muda o preço do cliente; as comissões a pagar saem com os valores novos.</p>
+            <p className="text-xs text-muted-foreground">{props.full ? "Mudar o % não muda o preço do cliente; as comissões a pagar saem com os valores novos." : "Só o responsável pela liberação muda as comissões aqui."}</p>
           </div>
         )}
         {props.withFinance && (plan.isLoading ? <p className="text-sm text-muted-foreground">Calculando…</p> : !rows.length ? <p className="text-sm text-muted-foreground">Nada a lançar.</p> : (
           <>
-            <p className="text-xs text-muted-foreground">Ajuste o vencimento de cada linha e, se precisar, o valor das comissões. A comissão é repartida conforme a loja recebe.</p>
+            <p className="text-xs text-muted-foreground">{props.full ? "Ajuste o vencimento de cada linha e, se precisar, o valor das comissões." : "Ajuste o vencimento de cada linha, se precisar."} A comissão é repartida conforme a loja recebe.</p>
             <ul className="divide-y text-sm">
               {rows.map((r, i) => {
                 const commission = COMMISSION_CATEGORIES.includes(r.category);
@@ -1411,7 +1412,7 @@ export function AcceptDialog(props: { quoteId: string; commissions: Quote["commi
                     {commission ? (
                       <span className="flex items-center gap-1 text-destructive">
                         - R$
-                        <Input inputMode="decimal" disabled={commissionsChanged} aria-label={`Valor de ${r.description}`} className="h-8 w-24 text-right" value={amounts[i] ?? r.amount.toFixed(2).replace(".", ",")} onChange={(e) => setAmounts((a) => ({ ...a, [i]: e.target.value }))} />
+                        <Input inputMode="decimal" disabled={commissionsChanged || !props.full} aria-label={`Valor de ${r.description}`} className="h-8 w-24 text-right" value={amounts[i] ?? r.amount.toFixed(2).replace(".", ",")} onChange={(e) => setAmounts((a) => ({ ...a, [i]: e.target.value }))} />
                       </span>
                     ) : (
                       <span className={`w-32 shrink-0 text-right font-medium ${r.type === "RECEITA" ? "text-success" : "text-destructive"}`}>{r.type === "RECEITA" ? "+" : "-"} {formatCurrency(r.amount)}</span>

@@ -20,6 +20,7 @@ import { brl } from "../templates/contract.service";
 import { PAYMENT_METHODS, QuoteRuleError, computeQuote, normalizePricing, type PricingConfig } from "./quote.rules";
 import { CATEGORY_COMMISSION, CATEGORY_SALE, CATEGORY_TECHNICAL_RESERVE, FinanceAdjustError, applyAdjustments, planCommissions, planFinance, type FinanceAdjustment } from "./quote.finance";
 import { hasBudgetValues, roomsFromParsed } from "./quote.promob";
+import { acceptBlock } from "./quote-accept.rules";
 import { MAX_PARTS, PART_METHODS, PaymentPartsError, partsText, planRepayment, resolveParts, validateParts } from "./payment-parts.rules";
 import { closedMonthFor, settledQuote } from "./commission-tiers.service";
 import { PRICING_SETTING, calcToData, loadPricing, nextQuoteNumber, quoteInclude, quotePdf, serializeQuote } from "./quote.service";
@@ -736,10 +737,14 @@ router.patch(
     if (status === "SENT" || status === "APPROVED") assertReleased(cur);
     const accepting = status === "APPROVED" && cur.status !== "APPROVED";
     const leaving = cur.status === "APPROVED" && status !== "APPROVED";
-    // Registrar ou desfazer o aceite do cliente é só de quem tem o perfil de liberação.
-    if ((accepting || leaving) && !req.user!.permissions.includes("commercial.quotes.accept")) {
-      throw new ForbiddenError("Só o responsável pela liberação pode registrar ou desfazer o aceite do orçamento");
-    }
+    // O comercial registra o aceite; desfazer, mudar comissão ou pular o financeiro é só do perfil de liberação.
+    const blocked = acceptBlock(req.user!.permissions, {
+      leaving,
+      accepting,
+      changesCommissions: commissions !== undefined || Boolean(financeAdjustments?.some((a) => a.amount !== undefined)),
+      skipsFinance: !wantsFinance,
+    });
+    if (blocked) throw new ForbiddenError(blocked);
     if (leaving && status === "CANCELLED" && !reason) throw new BadRequestError("Diga o motivo do cancelamento do contrato");
     const fixing = accepting && commissions !== undefined;
     if (fixing) await checkRefs(req.user!.organizationId, { clientId: cur.clientId, commissions });
@@ -766,6 +771,9 @@ router.patch(
           where: { organizationId: cur.organizationId, number: cur.number, kind: "PADRAO", status: "APPROVED", id: { not: cur.id } },
           select: { id: true, version: true },
         });
+        // trocar a versão aceita cancela uma venda fechada: só o perfil de liberação
+        const replaceBlocked = acceptBlock(req.user!.permissions, { accepting, replacesAccepted: older.length > 0 });
+        if (replaceBlocked) throw new ForbiddenError(replaceBlocked);
         for (const o of older) {
           removed += await removeFinance(tx, o.id);
           await tx.commercialQuote.update({ where: { id: o.id }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelReason: `Substituída pela versão ${cur.version}` } });

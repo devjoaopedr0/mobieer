@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { Router } from "express";
 import { z } from "zod";
 import { authenticate } from "../../middlewares/auth";
-import { requirePermission } from "../../middlewares/rbac";
+import { requireAnyPermission, requirePermission } from "../../middlewares/rbac";
 import { uploadDocument } from "../../middlewares/upload";
 import { prisma } from "../../prisma";
 import { asyncHandler } from "../../utils/asyncHandler";
@@ -21,6 +21,7 @@ import {
 } from "./contract.service";
 import { BLOCK, drawOrderBlock, drawPaymentBlock, loadContractOrder, mergeOrders, quotesForProjects } from "./contract-order";
 import { CONTRACT_TITLE_SIZE, contractDocPdf, contractHtml, docBlocksSchema, docHasBlanks } from "./contract-doc";
+import { assertContractAccess } from "./contract-access";
 import { discardContractText, loadContractText, saveContractText } from "./contract-text";
 import { ORDER_TYPES, contractOptionsSchema, suggestedDays } from "./contract-options";
 import { contractNumberFor, contractRevision, getReplacementNotice, nextContractNumber, nextQuoteSequence, peekContractNumber, renumberOldQuotes, setNextContractNumber, setNextQuoteNumber, setReplacementNotice } from "./contract-number";
@@ -101,10 +102,11 @@ router.get(
 // PUT /api/templates/contract-text { clientId, projectId, templateId, doc } -> salva o que está no editor
 router.put(
   "/contract-text",
-  requirePermission("documents.manage"),
+  requireAnyPermission(["documents.manage", "commercial.quotes.manage"]),
   asyncHandler(async (req, res) => {
     const input = textTarget.extend({ templateId: z.string().min(1), doc: docBlocksSchema, options: contractOptionsSchema.nullable().optional() }).parse(req.body);
     await ensureTextTarget(req.user!.organizationId, input.clientId, input.projectId);
+    await assertContractAccess(req.user!, input);
     const prev = await loadContractText(input.clientId, input.projectId);
     const saved = await saveContractText(input.clientId, input.projectId, { templateId: input.templateId, doc: input.doc, savedBy: req.user!.name, documentId: prev?.documentId ?? null, options: input.options ?? prev?.options ?? null });
     return ok(res, saved, "Texto do contrato salvo");
@@ -114,10 +116,11 @@ router.put(
 // POST /api/templates/contract-text/discard { clientId, projectId } -> volta a montar o contrato pelo modelo
 router.post(
   "/contract-text/discard",
-  requirePermission("documents.manage"),
+  requireAnyPermission(["documents.manage", "commercial.quotes.manage"]),
   asyncHandler(async (req, res) => {
     const t = textTarget.parse(req.body);
     await ensureTextTarget(req.user!.organizationId, t.clientId, t.projectId);
+    await assertContractAccess(req.user!, t);
     await discardContractText(t.clientId, t.projectId);
     await prisma.auditLog.create({ data: { userId: req.user!.id, action: "CONTRACT_TEXT_DISCARDED", entity: "Client", entityId: t.clientId, details: { projectId: t.projectId ?? null } } });
     return ok(res, { discarded: true }, "Texto descartado: o contrato volta a sair do modelo");
@@ -532,12 +535,14 @@ router.post(
 // POST /api/templates/:id/contract  -> gera o PDF e anexa ao cliente
 router.post(
   "/:id/contract",
-  requirePermission("documents.manage"),
+  requireAnyPermission(["documents.manage", "commercial.quotes.manage"]),
   asyncHandler(async (req, res) => {
     const t = await loadContractTemplate(req.params.id, req.user!.organizationId);
     const input = contractInput.parse(req.body);
     const order = await orderFor(input, req.user!.organizationId);
     const ctx = await buildContractContext(req.user!.organizationId, input, order);
+    // antes de reservar o número: o consultor só gera o contrato da própria venda
+    await assertContractAccess(req.user!, ctx.meta, { quoteId: input.quoteId, templateType: t.type });
     // contrato da loja: número na sequência dos contratos antigos
     const numero = t.type === "CONTRATO" ? (await contractNumberFor(req.user!.organizationId, ctx.meta.clientId, ctx.meta.projectId)).number : null;
     // contrato refeito: sai como 377-1, 377-2…, com o aviso de que o anterior fica desconsiderado
