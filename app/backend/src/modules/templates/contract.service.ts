@@ -385,12 +385,22 @@ export const FIELD_MARK = { open: "\uE000", sep: "\uE001", close: "\uE002" } as 
 const NOT_MARKED = new Set(["quadro.pedido", "quadro.pagamento", "clausula.adendos"]);
 
 /**
+ * Modelos salvos antes de nov/2026 têm "Telefone / E-mail" e "Vendedor / Data"
+ * na mesma linha: cada campo sai na sua. Só mexe na linha igual à do modelo antigo.
+ */
+export function splitHeaderFields(body: string): string {
+  return body
+    .replace(/^[ \t]*Telefone[ \t]*\/[ \t]*E-mail:[ \t]*\{\{\s*cliente\.telefone\s*\}\}[ \t]*\/[ \t]*\{\{\s*cliente\.email\s*\}\}[ \t]*$/gim, "Telefone: {{cliente.telefone}}\nE-mail: {{cliente.email}}")
+    .replace(/^[ \t]*Vendedor[ \t]*\/[ \t]*Data:[ \t]*\{\{\s*venda\.vendedor\s*\}\}[ \t]*\/[ \t]*\{\{\s*venda\.data\s*\}\}[ \t]*$/gim, "Vendedor: {{venda.vendedor}}\nData: {{venda.data}}");
+}
+
+/**
  * Texto do contrato a partir do modelo: tira as seções das opções que não
  * valem, põe a cláusula dos adendos (no marcador ou depois do quadro do
  * pagamento) e troca os marcadores. `mark` embrulha cada valor de uma linha só.
  */
 export function renderContractBody(body: string, ctx: Pick<ContractContext, "values" | "flags">, opts: { mark?: boolean } = {}) {
-  let text = applySections(body, ctx.flags);
+  let text = splitHeaderFields(applySections(body, ctx.flags));
   if (ctx.values["clausula.adendos"] && !/\{\{\s*clausula\.adendos\s*\}\}/.test(text)) {
     const lines = text.split(/\r?\n/);
     const at = lines.findIndex((l) => /\{\{\s*quadro\.pagamento\s*\}\}/.test(l));
@@ -522,8 +532,10 @@ CONTRATANTE: {{cliente.nome}}
 CNPJ/CPF: {{cliente.documento}}
 Endereço Atual: {{cliente.endereco}}
 Endereço de Entrega: {{cliente.enderecoEntrega}}
-Telefone / E-mail: {{cliente.telefone}} / {{cliente.email}}
-Vendedor / Data: {{venda.vendedor}} / {{venda.data}}
+Telefone: {{cliente.telefone}}
+E-mail: {{cliente.email}}
+Vendedor: {{venda.vendedor}}
+Data: {{venda.data}}
 
 2. RESUMO DO PEDIDO E ESPECIFICAÇÕES TÉCNICAS
 

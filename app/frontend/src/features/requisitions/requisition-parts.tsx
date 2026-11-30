@@ -69,7 +69,19 @@ export function ProjectPicker({ value, onChange, endpoint = "/requisitions/proje
   );
 }
 
-/** Ambiente: os do projeto escolhido aparecem na lista; dá para digitar outro. */
+const roomKey = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+
+/** Sugestões de ambiente de uma linha: os do projeto e os já digitados nas outras, sem repetir por acento ou maiúscula. */
+export function roomSuggestions(projectRooms: string[], lineRooms: string[], index: number): string[] {
+  const seen = new Map<string, string>();
+  for (const room of [...projectRooms, ...lineRooms.filter((_, i) => i !== index)]) {
+    const key = roomKey(room);
+    if (key && !seen.has(key)) seen.set(key, room.trim());
+  }
+  return [...seen.values()];
+}
+
+/** Ambiente: as sugestões aparecem na lista; dá para digitar outro. */
 export function RoomInput({ id, value, rooms, onChange }: { id: string; value: string; rooms: string[]; onChange: (v: string) => void }) {
   return (
     <>
