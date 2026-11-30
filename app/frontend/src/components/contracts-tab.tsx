@@ -1,7 +1,7 @@
 import { useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { FileDown, Loader2, PencilLine } from "lucide-react";
+import { FileDown, Loader2, PencilLine, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { useContractFlow, type ContractPayload } from "@/components/contract-flow";
 import { quoteContractPayload, type QuoteForContract } from "@/components/quote-contract";
@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAuth } from "@/hooks/use-auth";
 import { errorMessage } from "@/lib/errors";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import { apiGet, apiOpen } from "@/services/api";
+import { apiGet, apiOpen, apiPatch, apiPost } from "@/services/api";
 
 type Ref = { id: string; name: string };
 type Contract = {
@@ -29,13 +29,50 @@ type Contract = {
   project: { id: string; code: string; name: string } | null;
   quote: { id: string; number: string; version: number; status: string } | null;
   edited: boolean;
+  /** REPLACED: o orçamento tem outra versão aceita */
+  state: "ACTIVE" | "REPLACED" | "CANCELLED";
+  cancelReason: string | null;
 };
 type Pending = { id: string; number: string; version: number; total: number; approvedAt: string | null; client: Ref; project: { id: string; code: string; name: string } | null };
 
 function Signature({ c }: { c: Contract }) {
+  if (c.state === "CANCELLED") return <Badge variant="danger" title={c.cancelReason ?? undefined}>Cancelado</Badge>;
+  if (c.state === "REPLACED") return <Badge variant="muted" title="O orçamento tem outra versão aceita: gere o contrato dela">Versão substituída</Badge>;
   if (c.signatureStatus === "SIGNED") return <Badge variant="success">Assinado</Badge>;
   if (c.signatureStatus === "PENDING") return <Badge variant="warning">{c.signatures ? `${c.signatures} assinatura(s), falta(m) outra(s)` : "Aguardando assinaturas"}</Badge>;
   return <Badge variant="muted">Sem assinatura</Badge>;
+}
+
+/** Cancela o contrato: com venda aceita, cancela pelo orçamento (tira as parcelas do financeiro); sem venda, só o contrato. */
+function CancelContract({ c }: { c: Contract }) {
+  const qc = useQueryClient();
+  const sale = c.quote?.status === "APPROVED" ? c.quote : null;
+  const run = useMutation({
+    mutationFn: (reason: string) =>
+      sale
+        ? apiPatch<{ message: string }>(`/commercial/quotes/${sale.id}/status`, { status: "CANCELLED", reason })
+        : apiPost<{ message: string }>(`/templates/contracts/${c.id}/cancel`, { reason }),
+    onSuccess: (r) => {
+      toast.success(r.message);
+      for (const key of ["contracts", "quotes", "quote", "finance"]) void qc.invalidateQueries({ queryKey: [key] });
+    },
+    onError: (e) => toast.error(errorMessage(e, "Não foi possível cancelar o contrato")),
+  });
+  const start = () => {
+    const what = `Contrato ${c.number ?? ""} de ${c.client.name}`;
+    const effect = sale
+      ? `A venda ${sale.number} também será cancelada e os lançamentos dela saem do financeiro.`
+      : "Este contrato não tem venda aceita ligada a ele. O financeiro não muda.";
+    const reason = prompt(`${what}\n${effect}\n\nMotivo do cancelamento:`);
+    if (reason === null) return;
+    if (!reason.trim()) return void toast.error("Cancelamento não feito: informe o motivo");
+    run.mutate(reason.trim());
+  };
+  return (
+    <Button size="sm" variant="ghost" className="text-destructive" disabled={run.isPending} onClick={start}>
+      <XCircle className="mr-1 h-4 w-4" /> Cancelar
+    </Button>
+  );
 }
 
 /** Reabre o contrato no editor (do jeito que ficou) e gera a versão corrigida, com o mesmo número. */
@@ -92,13 +129,13 @@ export function ContractsTab() {
                   <TableHead>Cliente</TableHead>
                   <TableHead>Orçamento</TableHead>
                   <TableHead>Gerado em</TableHead>
-                  <TableHead>Assinatura</TableHead>
+                  <TableHead>Situação</TableHead>
                   <TableHead className="text-right">Ações</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {contracts.map((c) => (
-                  <TableRow key={c.id}>
+                  <TableRow key={c.id} className={c.state === "ACTIVE" ? undefined : "text-muted-foreground"}>
                     <TableCell className="whitespace-nowrap font-medium">
                       {c.number ?? "—"}
                       {c.version > 1 && <span className="ml-1 text-xs text-muted-foreground">v{c.version}</span>}
@@ -118,7 +155,8 @@ export function ContractsTab() {
                     <TableCell>
                       <div className="flex justify-end gap-1">
                         <Button size="sm" variant="outline" onClick={() => void open(c)}><FileDown className="mr-1 h-4 w-4" /> Abrir PDF</Button>
-                        {can("documents.manage") && <EditContract c={c} />}
+                        {c.state === "ACTIVE" && can("documents.manage") && <EditContract c={c} />}
+                        {c.state === "ACTIVE" && can("commercial.quotes.accept") && <CancelContract c={c} />}
                       </div>
                     </TableCell>
                   </TableRow>

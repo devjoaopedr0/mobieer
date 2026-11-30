@@ -22,6 +22,7 @@ import {
 import { BLOCK, drawOrderBlock, drawPaymentBlock, loadContractOrder, mergeOrders, quotesForProjects } from "./contract-order";
 import { CONTRACT_TITLE_SIZE, contractDocPdf, contractHtml, docBlocksSchema, docHasBlanks } from "./contract-doc";
 import { assertContractAccess } from "./contract-access";
+import { contractState, directCancelBlock } from "./contract-state.rules";
 import { discardContractText, loadContractText, saveContractText } from "./contract-text";
 import { ORDER_TYPES, contractOptionsSchema, suggestedDays } from "./contract-options";
 import { contractNumberFor, contractRevision, getReplacementNotice, nextContractNumber, nextQuoteSequence, peekContractNumber, renumberOldQuotes, setNextContractNumber, setNextQuoteNumber, setReplacementNotice } from "./contract-number";
@@ -159,7 +160,7 @@ router.get(
     });
     const quoteOf = new Map(logs.map((l) => [l.entityId, ((l.details ?? {}) as { quoteId?: string | null }).quoteId ?? null]));
     const quoteIds = [...new Set([...quoteOf.values()].filter((x): x is string => !!x))];
-    const [quotes, approved] = await Promise.all([
+    const [quotes, approved, cancelLogs] = await Promise.all([
       prisma.commercialQuote.findMany({ where: { id: { in: quoteIds }, organizationId: orgId }, select: { id: true, number: true, version: true, status: true } }),
       prisma.commercialQuote.findMany({
         where: { organizationId: orgId, status: "APPROVED" },
@@ -167,10 +168,20 @@ router.get(
         take: 200,
         select: { id: true, number: true, version: true, total: true, approvedAt: true, client: { select: { id: true, name: true } }, project: { select: { id: true, code: true, name: true } } },
       }),
+      prisma.auditLog.findMany({ where: { action: "CONTRACT_CANCELLED", entityId: { in: docs.map((d) => d.id) } }, select: { entityId: true, details: true } }),
     ]);
+    const cancelled = new Map(cancelLogs.map((l) => [l.entityId, ((l.details ?? {}) as { reason?: string }).reason ?? null]));
+    // versões aceitas dos orçamentos da lista: venda que continua com outra versão não é cancelada
+    const accepted = await prisma.commercialQuote.findMany({ where: { organizationId: orgId, status: "APPROVED", number: { in: [...new Set(quotes.map((q) => q.number))] } }, select: { number: true } });
+    const acceptedNumbers = new Set(accepted.map((q) => q.number));
     const quoteById = new Map(quotes.map((q) => [q.id, q]));
     const texts = await Promise.all(docs.map((d) => loadContractText(d.client.id, d.project?.id ?? null)));
-    const withContract = new Set(docs.map((d) => `${d.client.id}:${d.project?.id ?? "-"}`));
+    const stateOf = (d: { id: string }) => {
+      const q = quoteById.get(quoteOf.get(d.id) ?? "");
+      return contractState({ quoteStatus: q?.status ?? null, otherVersionAccepted: !!q && q.status !== "APPROVED" && acceptedNumbers.has(q.number), cancelledByHand: cancelled.has(d.id) });
+    };
+    // contrato cancelado ou de versão trocada não conta: a venda aceita volta para "sem contrato"
+    const withContract = new Set(docs.filter((d) => stateOf(d) === "ACTIVE").map((d) => `${d.client.id}:${d.project?.id ?? "-"}`));
     return ok(res, {
       contracts: docs.map((d, i) => {
         const qid = quoteOf.get(d.id) ?? null;
@@ -179,6 +190,8 @@ router.get(
           id: d.id, number: d.number, title: d.title, version: d.version, createdAt: d.createdAt, signatureStatus: d.signatureStatus, signatures: d._count.signatures,
           visibleToClient: d.visibleToClient, templateId: d.templateId, client: d.client, project: d.project,
           quote: q ? { id: q.id, number: q.number, version: q.version, status: q.status } : null,
+          state: stateOf(d),
+          cancelReason: cancelled.get(d.id) ?? null,
           // há texto corrigido no editor guardado para este contrato
           edited: Boolean(texts[i]),
         };
@@ -191,6 +204,36 @@ router.get(
 );
 
 // GET /api/templates
+// POST /api/templates/contracts/:id/cancel { reason } -> cancela contrato sem venda aceita (com venda, é pelo orçamento)
+router.post(
+  "/contracts/:id/cancel",
+  requirePermission("commercial.quotes.accept"),
+  asyncHandler(async (req, res) => {
+    const { reason } = z.object({ reason: z.string().trim().min(1, "Diga o motivo do cancelamento").max(500) }).parse(req.body);
+    const organizationId = req.user!.organizationId;
+    const doc = await prisma.projectDocument.findFirst({
+      where: { id: req.params.id, organizationId, type: "CONTRATO", supersededBy: { none: {} } },
+      select: { id: true, number: true, _count: { select: { signatures: true } } },
+    });
+    if (!doc) throw new NotFoundError("Contrato não encontrado");
+    const [made, gone] = await Promise.all([
+      prisma.auditLog.findFirst({ where: { action: "CONTRACT_GENERATED", entityId: doc.id }, select: { details: true } }),
+      prisma.auditLog.findFirst({ where: { action: "CONTRACT_CANCELLED", entityId: doc.id }, select: { id: true } }),
+    ]);
+    const quoteId = ((made?.details ?? {}) as { quoteId?: string | null }).quoteId ?? null;
+    const quote = quoteId ? await prisma.commercialQuote.findFirst({ where: { id: quoteId, organizationId }, select: { status: true } }) : null;
+    const state = contractState({ quoteStatus: quote?.status ?? null, otherVersionAccepted: false, cancelledByHand: !!gone });
+    const blocked = directCancelBlock(state, quote?.status ?? null);
+    if (blocked) throw new BadRequestError(blocked);
+    await prisma.$transaction([
+      prisma.auditLog.create({ data: { userId: req.user!.id, action: "CONTRACT_CANCELLED", entity: "ProjectDocument", entityId: doc.id, details: { reason, number: doc.number } } }),
+      // sem assinatura: sai do portal e deixa de pedir assinatura (o PDF e o número continuam guardados)
+      ...(doc._count.signatures === 0 ? [prisma.projectDocument.update({ where: { id: doc.id }, data: { visibleToClient: false, signatureStatus: "NOT_REQUIRED" } })] : []),
+    ]);
+    return ok(res, { id: doc.id }, "Contrato cancelado");
+  })
+);
+
 router.get(
   "/",
   requirePermission("documents.read"),

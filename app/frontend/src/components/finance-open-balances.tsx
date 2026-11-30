@@ -17,11 +17,13 @@ type Item = {
   id: string; type: "RECEITA" | "DESPESA"; category: string; description: string | null; amount: number; paidAmount: number; dueDay: string | null;
   method: string | null; installment: string | null; client: string | null; quote: string | null; supplier: string | null; referrer: string | null;
   open: number; late: boolean;
+  debt?: { kind: string | null; agreement: boolean | null; text: string };
 };
-type Group = { key: string; open: number; overdue: number; count: number; nextDue: string | null; items: Item[] };
-type Balances = { today: string; commissions: Group[]; debts: Group[]; overdueBills: Group[]; totals: { commissions: number; debts: number; overdueBills: number } };
+type Group = { key: string; /** já pago ao credor (só nas dívidas) */ paid?: number; open: number; overdue: number; count: number; nextDue: string | null; items: Item[] };
+type Balances = { today: string; commissions: Group[]; debts: Group[]; settledDebts?: { key: string; paid: number }[]; overdueBills: Group[]; totals: { commissions: number; debts: number; overdueBills: number } };
 type CommissionForm = { payee: string; reference: string; total: string; installments: string; firstDue: string };
-type DebtForm = { creditor: string; description: string; total: string; installments: string; firstDue: string; originDate: string };
+const DEBT_KINDS = [["FORNECEDOR", "Fornecedor"], ["EX_FUNCIONARIO", "Ex-funcionário"], ["EMPRESTIMO", "Empréstimo"], ["FRETE", "Frete"], ["OUTRO", "Outro"]] as const;
+type DebtForm = { kind: string; agreement: boolean; creditor: string; description: string; total: string; installments: string; firstDue: string; originDate: string };
 
 const day = (d: string | null) => (d ? d.split("-").reverse().join("/") : "—");
 const parseMoney = (s: string) => Number(s.replace(/\./g, "").replace(",", ".")) || 0;
@@ -42,7 +44,8 @@ export function FinanceOpenBalances({ canManage, canPay }: { canManage: boolean;
   const create = useMutation({
     mutationFn: (f: DebtForm) =>
       apiPost<{ message?: string }>("/finance/old-debts", {
-        creditor: f.creditor, description: f.description || null, total: parseMoney(f.total), installments: Number(f.installments) || 1, firstDue: f.firstDue, originDate: f.originDate || null,
+        creditor: f.creditor, description: f.description || null, total: parseMoney(f.total), kind: f.kind, agreement: f.agreement,
+        installments: f.agreement ? Number(f.installments) || 1 : 1, firstDue: f.agreement ? f.firstDue : null, originDate: f.originDate || null,
       }),
     onSuccess: (r) => { toast.success(r.message ?? "Dívida cadastrada"); setDebt(null); refresh(); },
     onError: (e) => toast.error(errorMessage(e, "Não foi possível cadastrar a dívida")),
@@ -58,7 +61,7 @@ export function FinanceOpenBalances({ canManage, canPay }: { canManage: boolean;
   if (q.isLoading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>;
   const d = q.data?.data;
   if (!d) return <p className="text-sm text-muted-foreground">Não foi possível carregar.</p>;
-  const parcels = Math.max(1, Number(debt?.installments) || 1);
+  const parcels = debt?.agreement ? Math.max(1, Number(debt.installments) || 1) : 1;
   const total = debt ? parseMoney(debt.total) : 0;
 
   return (
@@ -82,14 +85,17 @@ export function FinanceOpenBalances({ canManage, canPay }: { canManage: boolean;
 
       <Section
         title="Dívidas anteriores"
-        hint="Dívidas de antes do sistema (empréstimo, fornecedor antigo, acordo), com as parcelas que faltam. Ficam também em Lançamentos, na categoria Dívida anterior."
+        hint="Dívidas de antes do sistema, com o tipo, se há acordo, o que já foi pago e o que falta. O botão Pagar aceita pagamento parcial. Ficam também em Lançamentos, na categoria Dívida anterior."
         groups={d.debts}
         empty="Nenhuma dívida anterior cadastrada."
-        detail={(i) => i.description?.split(" — ").slice(1).join(" — ") ?? ""}
+        detail={(i) => [i.debt?.kind, i.debt?.agreement == null ? null : i.debt.agreement ? "com acordo" : "sem acordo", i.debt?.text].filter(Boolean).join(" · ")}
         canPay={canPay}
         onPay={setPaying}
-        action={canManage && <Button size="sm" onClick={() => setDebt({ creditor: "", description: "", total: "", installments: "1", firstDue: today(), originDate: "" })}><Plus className="mr-1 h-4 w-4" />Cadastrar dívida</Button>}
+        action={canManage && <Button size="sm" onClick={() => setDebt({ kind: "FORNECEDOR", agreement: true, creditor: "", description: "", total: "", installments: "1", firstDue: today(), originDate: "" })}><Plus className="mr-1 h-4 w-4" />Cadastrar dívida</Button>}
       />
+      {!!d.settledDebts?.length && (
+        <p className="text-xs text-muted-foreground">Dívidas quitadas: {d.settledDebts.map((s) => `${s.key} (${formatCurrency(s.paid)})`).join(", ")}</p>
+      )}
 
       <Section
         title="Contas vencidas de meses anteriores"
@@ -134,25 +140,32 @@ export function FinanceOpenBalances({ canManage, canPay }: { canManage: boolean;
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>Cadastrar dívida anterior</DialogTitle>
-            <DialogDescription>Informe só o que ainda falta pagar. O sistema divide em parcelas mensais a partir do primeiro vencimento.</DialogDescription>
+            <DialogDescription>Informe só o que ainda falta pagar. Com acordo, o sistema divide em parcelas mensais. Sem acordo, a dívida fica sem vencimento e fora do pagamento previsto no fluxo de caixa.</DialogDescription>
           </DialogHeader>
           {debt && (
             <div className="grid gap-3 text-sm sm:grid-cols-2">
               <div className="space-y-1 sm:col-span-2"><Label className="text-xs">Credor *</Label><Input value={debt.creditor} placeholder="Ex.: Banco do Nordeste, Fornecedor X" onChange={(e) => setDebt({ ...debt, creditor: e.target.value })} /></div>
+              <div className="space-y-1">
+                <Label className="text-xs" htmlFor="debt-kind">Tipo *</Label>
+                <select id="debt-kind" className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={debt.kind} onChange={(e) => setDebt({ ...debt, kind: e.target.value })}>
+                  {DEBT_KINDS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                </select>
+              </div>
+              <label className="flex items-center gap-2 sm:pt-5"><input type="checkbox" checked={debt.agreement} onChange={(e) => setDebt({ ...debt, agreement: e.target.checked })} /> Tem acordo de pagamento</label>
               <div className="space-y-1 sm:col-span-2"><Label className="text-xs">Do que é</Label><Input value={debt.description} placeholder="Ex.: empréstimo de capital de giro" onChange={(e) => setDebt({ ...debt, description: e.target.value })} /></div>
               <div className="space-y-1"><Label className="text-xs">Valor em aberto (R$) *</Label><Input inputMode="decimal" value={debt.total} placeholder="0,00" onChange={(e) => setDebt({ ...debt, total: e.target.value })} /></div>
-              <div className="space-y-1"><Label className="text-xs">Parcelas que faltam</Label><Input type="number" min={1} max={240} value={debt.installments} onChange={(e) => setDebt({ ...debt, installments: e.target.value })} /></div>
-              <div className="space-y-1"><Label className="text-xs">Vencimento da próxima parcela *</Label><Input type="date" value={debt.firstDue} onChange={(e) => setDebt({ ...debt, firstDue: e.target.value })} /></div>
+              {debt.agreement && <><div className="space-y-1"><Label className="text-xs">Parcelas que faltam</Label><Input type="number" min={1} max={240} value={debt.installments} onChange={(e) => setDebt({ ...debt, installments: e.target.value })} /></div>
+              <div className="space-y-1"><Label className="text-xs">Vencimento da próxima parcela *</Label><Input type="date" value={debt.firstDue} onChange={(e) => setDebt({ ...debt, firstDue: e.target.value })} /></div></>}
               <div className="space-y-1"><Label className="text-xs">Quando a dívida foi feita</Label><Input type="date" value={debt.originDate} onChange={(e) => setDebt({ ...debt, originDate: e.target.value })} /></div>
               <p className="text-xs text-muted-foreground sm:col-span-2">
-                {total > 0 ? `${parcels} ${parcels > 1 ? "parcelas" : "parcela"} de cerca de ${formatCurrency(total / parcels)}. ` : ""}
+                {total > 0 && debt.agreement ? `${parcels} ${parcels > 1 ? "parcelas" : "parcela"} de cerca de ${formatCurrency(total / parcels)}. ` : ""}
                 A data em que a dívida foi feita é o mês em que ela conta na DRE; sem ela, conta neste mês.
               </p>
             </div>
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setDebt(null)}>Cancelar</Button>
-            <Button disabled={!debt || debt.creditor.trim().length < 2 || total <= 0 || !debt.firstDue || create.isPending} onClick={() => debt && create.mutate(debt)}>
+            <Button disabled={!debt || debt.creditor.trim().length < 2 || total <= 0 || (debt.agreement && !debt.firstDue) || create.isPending} onClick={() => debt && create.mutate(debt)}>
               {create.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Cadastrar
             </Button>
           </DialogFooter>
@@ -197,6 +210,7 @@ function Section({ title, hint, groups, empty, detail, canPay, onPay, action }: 
               <span className="text-muted-foreground">{g.count} {g.count === 1 ? "lançamento" : "lançamentos"}</span>
               {g.overdue > 0 && <Badge variant="danger">{formatCurrency(g.overdue)} vencido</Badge>}
               {g.nextDue && <span className="text-xs text-muted-foreground">próximo {day(g.nextDue)}</span>}
+              {!!g.paid && <span className="text-xs text-success">já pago {formatCurrency(g.paid)}</span>}
               <span className="ml-auto font-semibold">{formatCurrency(g.open)}</span>
             </button>
             {open[g.key] && (
