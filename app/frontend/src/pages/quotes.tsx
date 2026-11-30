@@ -325,6 +325,40 @@ function fromQuote(q: Quote): Form {
   };
 }
 
+/** Ambientes que ficaram de fora do orçamento (desmarcados). */
+const leftOut = (q: Quote) => q.items.filter((i) => i.included === false);
+
+/**
+ * Adendo com os ambientes que o cliente não fechou: aproveita cadastro, custos,
+ * acabamentos e comissões. Desconto, pagamento e valores em R$ eram da primeira
+ * venda e começam em branco.
+ */
+function fromLeftOut(q: Quote): Form {
+  return {
+    ...fromQuote({ ...q, items: leftOut(q).map((i) => ({ ...i, included: true })) }),
+    discount: "",
+    discountMode: "VALOR",
+    freight: "",
+    otherCosts: "",
+    method: "AVISTA",
+    planId: "",
+    installments: "1",
+    downPayment: "",
+    feePercent: "",
+    paymentTerms: "",
+    validUntil: "",
+    futureSale: false,
+    futureReleaseDate: "",
+    splitPayment: false,
+    parts: [],
+  };
+}
+
+/** Linha em branco (sem nome, descrição e custo) não é salva. */
+const isFilledItem = (i: ItemForm) => !!i.room.trim() || !!i.description.trim() || parse(i.unitCost) > 0;
+
+const itemPayload = (i: ItemForm) => ({ room: i.room.trim() || null, description: i.description.trim() || i.room.trim() || "Item", quantity: parse(i.quantity) || 1, unitCost: parse(i.unitCost), special: i.special, included: i.included, corpo: i.corpo.trim() || null, porta: i.porta.trim() || null, puxador: i.puxador.trim() || null, complemento: i.complemento.trim() || null, modelo: i.modelo.trim() || null });
+
 function toPayload(f: Form, roleLabel: (role: string) => string, addendumOf?: string | null) {
   return {
     addendumOf: addendumOf || null,
@@ -332,9 +366,7 @@ function toPayload(f: Form, roleLabel: (role: string) => string, addendumOf?: st
     opportunityId: f.opportunityId || null,
     projectId: f.projectId || null,
     referrerId: f.referrerId || null,
-    items: f.items
-      .filter((i) => i.description.trim() || parse(i.unitCost) > 0)
-      .map((i) => ({ room: i.room || null, description: i.description.trim() || i.room || "Item", quantity: parse(i.quantity) || 1, unitCost: parse(i.unitCost), special: i.special, included: i.included, corpo: i.corpo.trim() || null, porta: i.porta.trim() || null, puxador: i.puxador.trim() || null, complemento: i.complemento.trim() || null, modelo: i.modelo.trim() || null })),
+    items: f.items.filter(isFilledItem).map(itemPayload),
     markup: parse(f.markup),
     // percentual sem pessoa escolhida ainda conta no preço, com o nome do papel
     commissions: f.commissions.filter((c) => parse(c.percent) > 0).map((c) => ({ userId: c.userId || null, referrerId: c.referrerId || null, name: c.name.trim() || roleLabel(c.role), role: c.role, percent: parse(c.percent) })),
@@ -379,14 +411,20 @@ export function QuoteEditorPage() {
   const isNew = id === "novo";
   const q = useQuery({ queryKey: ["quote", id], queryFn: () => apiGet<{ data: Quote }>(`/commercial/quotes/${id}`), enabled: !isNew });
   const config = useQuery({ queryKey: ["quotes", "config"], queryFn: () => apiGet<{ data: PricingConfig }>("/commercial/quotes/config") });
+  // ?addendumOf=&restantes=1: o adendo já vem com os ambientes que ficaram de fora do contrato
+  const [params] = useSearchParams();
+  const sourceId = isNew && params.get("restantes") === "1" ? params.get("addendumOf") : null;
+  const source = useQuery({ queryKey: ["quote", sourceId], queryFn: () => apiGet<{ data: Quote }>(`/commercial/quotes/${sourceId}`), enabled: !!sourceId });
 
-  if ((!isNew && q.isLoading) || config.isLoading) return <PageSkeleton />;
+  if ((!isNew && q.isLoading) || config.isLoading || (sourceId && source.isLoading)) return <PageSkeleton />;
   if (!config.data) return <p className="py-10 text-center text-sm text-destructive">{errorMessage(config.error, "Falha ao carregar a configuração de preços")}</p>;
   if (!isNew && !q.data) return <p className="py-10 text-center text-sm text-destructive">{errorMessage(q.error, "Orçamento não encontrado")}</p>;
-  return <QuoteEditor key={q.data?.data.id ?? "novo"} quote={q.data?.data ?? null} config={config.data.data} />;
+  if (sourceId && !source.data) return <p className="py-10 text-center text-sm text-destructive">{errorMessage(source.error, "Orçamento do contrato não encontrado")}</p>;
+  const from = sourceId && source.data && leftOut(source.data.data).length ? source.data.data : null;
+  return <QuoteEditor key={q.data?.data.id ?? (from ? `novo-${from.id}` : "novo")} quote={q.data?.data ?? null} source={from} config={config.data.data} />;
 }
 
-function QuoteEditor({ quote, config }: { quote: Quote | null; config: PricingConfig }) {
+function QuoteEditor({ quote, source, config }: { quote: Quote | null; source: Quote | null; config: PricingConfig }) {
   const { user, can } = useAuth();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -401,6 +439,8 @@ function QuoteEditor({ quote, config }: { quote: Quote | null; config: PricingCo
   const [form, setForm] = useState<Form>(() =>
     quote
       ? fromQuote(quote)
+      : source
+      ? fromLeftOut(source)
       : {
           clientId: params.get("clientId") ?? "",
           opportunityId: params.get("opportunityId") ?? "",
@@ -482,14 +522,16 @@ function QuoteEditor({ quote, config }: { quote: Quote | null; config: PricingCo
     () => toPayload(form, (role) => config.commissionRoles.find((r) => r.role === role)?.label ?? role, quote ? null : params.get("addendumOf")),
     [form, config.commissionRoles, quote, params]
   );
+  // o cálculo leva todas as linhas da tela, até as em branco: o valor de cada ambiente é lido pela posição
+  const calcItems = useMemo(() => form.items.map(itemPayload), [form.items]);
   const calcBody = useDebounced(
-    { items: payload.items, markup: payload.markup, commissions: payload.commissions, discount: payload.discount, discountPercent: payload.discountPercent, targetTotal: payload.targetTotal, freight: payload.freight, freightPercent: payload.freightPercent, taxPercent: payload.taxPercent, otherCosts: payload.otherCosts, payment: payload.payment },
+    { items: calcItems, markup: payload.markup, commissions: payload.commissions, discount: payload.discount, discountPercent: payload.discountPercent, targetTotal: payload.targetTotal, freight: payload.freight, freightPercent: payload.freightPercent, taxPercent: payload.taxPercent, otherCosts: payload.otherCosts, payment: payload.payment },
     350
   );
   const preview = useQuery({
     queryKey: ["quote-preview", calcBody],
     queryFn: () => apiPost<{ data: Calc }>("/commercial/quotes/preview", calcBody),
-    enabled: canEdit && calcBody.items.length > 0 && calcBody.markup > 0,
+    enabled: canEdit && payload.items.length > 0 && calcBody.markup > 0,
     placeholderData: keepPreviousData,
     retry: false,
   });
@@ -502,7 +544,7 @@ function QuoteEditor({ quote, config }: { quote: Quote | null; config: PricingCo
   const save = useMutation({
     mutationFn: () => {
       if (!form.clientId) throw new Error("Escolha o cliente");
-      if (!payload.items.length) throw new Error("Inclua pelo menos um ambiente com custo");
+      if (!payload.items.length) throw new Error("Inclua pelo menos um ambiente");
       return quote ? apiPut<{ data: Quote; message: string }>(`/commercial/quotes/${quote.id}`, payload) : apiPost<{ data: Quote; message: string }>("/commercial/quotes", payload);
     },
     onSuccess: (r) => {
@@ -549,7 +591,10 @@ function QuoteEditor({ quote, config }: { quote: Quote | null; config: PricingCo
 
       {!quote && params.get("addendumOf") && (
         <p className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
-          Adendo de contrato: inclua só o que foi acrescentado. Ao ser aceito, lança no financeiro apenas o valor do adendo.
+          {source
+            ? `Adendo do ${source.number} com os ambientes que ficaram de fora. Desmarque os que o cliente não quer agora e confira custos, desconto e pagamento. Se algum já entrou em outro adendo, remova daqui.`
+            : "Adendo de contrato: inclua só o que foi acrescentado."}{" "}
+          Ao ser aceito, lança no financeiro apenas o valor do adendo.
         </p>
       )}
       {quote?.status === "CANCELLED" && quote.cancelReason && (
@@ -1218,6 +1263,11 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
             {quote.status === "APPROVED" && quote.kind !== "ADENDO" && (
               <Button size="sm" variant="outline" onClick={() => navigate(`/comercial/orcamentos/novo?clientId=${quote.client.id}&addendumOf=${quote.id}${quote.opportunity ? `&opportunityId=${quote.opportunity.id}` : ""}`)}>
                 <Plus className="mr-1 h-4 w-4" /> Adendo
+              </Button>
+            )}
+            {quote.status === "APPROVED" && quote.kind !== "ADENDO" && leftOut(quote).length > 0 && (
+              <Button size="sm" variant="outline" className="h-auto whitespace-normal py-2" title="Abre um adendo com os ambientes que o cliente não fechou; a venda aceita não muda" onClick={() => navigate(`/comercial/orcamentos/novo?clientId=${quote.client.id}&addendumOf=${quote.id}&restantes=1`)}>
+                <Plus className="mr-1 h-4 w-4 shrink-0" /> {leftOut(quote).length === 1 ? "Orçar o ambiente que ficou de fora" : `Orçar os ${leftOut(quote).length} ambientes que ficaram de fora`}
               </Button>
             )}
             {quote.status === "APPROVED" && can("commercial.manage") && (
