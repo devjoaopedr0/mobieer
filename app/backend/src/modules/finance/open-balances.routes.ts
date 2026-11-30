@@ -19,7 +19,7 @@ import { asyncHandler } from "../../utils/asyncHandler";
 import { BadRequestError } from "../../utils/ApiError";
 import { ok } from "../../utils/response";
 import { CATEGORY_COMMISSION } from "../commercial/quote.finance";
-import { COMMISSION_CATEGORIES, OLD_DEBT_CATEGORY, commissionPayee, creditorOf, groupOpen, planDebt } from "./open-balances.rules";
+import { COMMISSION_CATEGORIES, DEBT_KINDS, OLD_DEBT_CATEGORY, type DebtKind, commissionPayee, creditorOf, debtDescription, debtTotals, groupOpen, planDebt, readDebt } from "./open-balances.rules";
 
 const router = Router();
 router.use(authenticate);
@@ -70,7 +70,7 @@ router.get(
     const today = todayDay();
     const monthStart = `${today.slice(0, 7)}-01`;
     const open = { organizationId: orgId, type: "DESPESA" as const, status: { in: ["PENDENTE" as const, "PARCIAL" as const] } };
-    const [commissions, debts, bills] = await Promise.all([
+    const [commissions, debts, bills, allDebts] = await Promise.all([
       prisma.financeTransaction.findMany({ where: { ...open, category: { in: COMMISSION_CATEGORIES } }, select, orderBy: { dueDate: "asc" } }),
       prisma.financeTransaction.findMany({ where: { ...open, category: OLD_DEBT_CATEGORY }, select, orderBy: { dueDate: "asc" } }),
       // contas que venceram antes deste mês e ficaram sem pagar
@@ -79,15 +79,24 @@ router.get(
         select,
         orderBy: { dueDate: "asc" },
       }),
+      // com as parcelas quitadas, para mostrar quanto já foi pago
+      prisma.financeTransaction.findMany({
+        where: { organizationId: orgId, type: "DESPESA", category: OLD_DEBT_CATEGORY, status: { not: "CANCELADO" } },
+        select: { description: true, amount: true, paidAmount: true, status: true },
+      }),
     ]);
     const commissionGroups = groupOpen(commissions.map(view), (r) => commissionPayee(r.description, r.referrer), today);
-    const debtGroups = groupOpen(debts.map(view), (r) => creditorOf(r.description), today);
+    const paidTotals = debtTotals(allDebts.map((r) => ({ creditor: creditorOf(r.description), amount: Number(r.amount), paidAmount: Number(r.paidAmount), status: r.status })));
+    const debtGroups = groupOpen(debts.map((r) => ({ ...view(r), debt: readDebt(r.description) })), (r) => creditorOf(r.description), today).map((g) => ({ ...g, paid: paidTotals.get(g.key)?.paid ?? 0 }));
+    const openCreditors = new Set(debtGroups.map((g) => g.key));
+    const settledDebts = [...paidTotals].filter(([key]) => !openCreditors.has(key)).map(([key, v]) => ({ key, paid: v.paid }));
     const billGroups = groupOpen(bills.map(view), (r) => r.supplier ?? r.category, today);
     const sum = (gs: { open: number }[]) => Math.round(gs.reduce((s, g) => s + g.open, 0) * 100) / 100;
     return ok(res, {
       today,
       commissions: commissionGroups,
       debts: debtGroups,
+      settledDebts,
       overdueBills: billGroups,
       totals: { commissions: sum(commissionGroups), debts: sum(debtGroups), overdueBills: sum(billGroups) },
     });
@@ -100,7 +109,11 @@ const debtInput = z.object({
   /** saldo que ainda falta pagar */
   total: z.coerce.number().positive("Informe o valor em aberto").max(100_000_000),
   installments: z.coerce.number().int().min(1).max(240).default(1),
-  firstDue: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Informe o vencimento da primeira parcela"),
+  /** do que é a dívida e se já há acordo de pagamento */
+  kind: z.enum(Object.keys(DEBT_KINDS) as [DebtKind, ...DebtKind[]]).default("OUTRO"),
+  agreement: z.boolean().default(true),
+  /** com acordo é obrigatório; sem acordo, a dívida fica sem parcelas e sem vencimento */
+  firstDue: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Informe o vencimento da primeira parcela").optional().nullable(),
   /** quando a dívida foi feita: é a competência (DRE) dos lançamentos */
   originDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
   method: z.string().trim().max(60).optional().nullable(),
@@ -116,9 +129,11 @@ router.post(
     if (input.supplierId && !(await prisma.supplier.findUnique({ where: { id: input.supplierId }, select: { id: true } }))) {
       throw new BadRequestError("Fornecedor não encontrado");
     }
-    const plan = planDebt(input.total, input.installments, input.firstDue);
+    if (input.agreement && !input.firstDue) throw new BadRequestError("Informe o vencimento da primeira parcela do acordo");
+    const plan: { number: number; amount: number; dueDay: string | null }[] =
+      input.agreement && input.firstDue ? planDebt(input.total, input.installments, input.firstDue) : [{ number: 1, amount: input.total, dueDay: null }];
     const group = plan.length > 1 ? randomUUID() : null;
-    const base = `${input.creditor}${input.description ? ` — ${input.description}` : ""}`;
+    const base = debtDescription(input.creditor, input.kind, input.agreement, input.description);
     await prisma.financeTransaction.createMany({
       data: plan.map((p) => ({
         organizationId: orgId,
@@ -126,7 +141,7 @@ router.post(
         category: OLD_DEBT_CATEGORY,
         amount: new Prisma.Decimal(p.amount.toFixed(2)),
         date: dayToDate(input.originDate ?? todayDay()),
-        dueDate: dayToDate(p.dueDay),
+        dueDate: p.dueDay ? dayToDate(p.dueDay) : null,
         description: plan.length > 1 ? `${base} — parcela ${p.number}/${plan.length}` : base,
         status: "PENDENTE" as const,
         method: input.method ?? null,

@@ -765,6 +765,14 @@ router.patch(
     let superseded: string[] = [];
     const updated = await prisma.$transaction(async (tx) => {
       if (leaving) removed = await removeFinance(tx, cur.id);
+      // venda cancelada ou recusada: o contrato que ninguém assinou sai do portal e deixa de pedir assinatura
+      if (leaving && (status === "CANCELLED" || status === "REJECTED")) {
+        const made = await tx.auditLog.findMany({ where: { action: "CONTRACT_GENERATED", details: { path: ["quoteId"], equals: cur.id } }, select: { entityId: true } });
+        await tx.projectDocument.updateMany({
+          where: { id: { in: made.map((l) => l.entityId).filter((x): x is string => !!x) }, organizationId: cur.organizationId, type: "CONTRATO", signatures: { none: {} } },
+          data: { visibleToClient: false, signatureStatus: "NOT_REQUIRED" },
+        });
+      }
       // Alteração de contrato = nova versão aceita: a versão aceita anterior sai de cena
       if (accepting && cur.kind === "PADRAO") {
         const older = await tx.commercialQuote.findMany({

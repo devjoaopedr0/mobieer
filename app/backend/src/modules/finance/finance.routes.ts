@@ -11,6 +11,7 @@ import { csvFileName, toCsv, type CsvColumn } from "../../utils/csv";
 import taxRoutes from "./tax.routes";
 import extrasRoutes from "./extras.routes";
 import documentsRoutes from "./documents.routes";
+import { OLD_DEBT_CATEGORY } from "./open-balances.rules";
 import { DRE_LINE_KEYS, DRE_LINE_LABEL, buildDre } from "./dre.service";
 import { assistancesSummary } from "../assistance/assistance-items.rules";
 
@@ -479,7 +480,7 @@ router.get(
 
     const rows = await prisma.financeTransaction.findMany({
       where: { organizationId: req.user!.organizationId, OR: [{ date: { gte: first, lt: last } }, { dueDate: { gte: first, lt: last } }] },
-      select: { type: true, status: true, amount: true, date: true, dueDate: true },
+      select: { type: true, category: true, status: true, amount: true, date: true, dueDate: true },
     });
 
     const buckets = new Map<string, { month: string; entradas: number; saidas: number; entradasPrevistas: number; saidasPrevistas: number }>();
@@ -490,6 +491,8 @@ router.get(
 
     for (const r of rows) {
       const realized = r.status === "PAGO";
+      // dívida antiga sem acordo não tem data para pagar: fica fora do previsto
+      if (!realized && !r.dueDate && r.category === OLD_DEBT_CATEGORY) continue;
       const ref = realized ? r.date : r.dueDate ?? r.date;
       const key = `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, "0")}`;
       const b = buckets.get(key);
