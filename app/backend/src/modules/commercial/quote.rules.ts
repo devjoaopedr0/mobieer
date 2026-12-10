@@ -396,6 +396,30 @@ export function computeQuote(input: QuoteInput, config: PricingConfig) {
 
 export type QuoteCalc = ReturnType<typeof computeQuote>;
 
+/**
+ * Ambientes que saem no PDF. É só um filtro de impressão: não mexe no orçamento
+ * salvo nem no valor aceito. Sem filtro, saem todos os ambientes que fazem parte
+ * do orçamento; com filtro, o desconto é repartido na proporção dos selecionados.
+ */
+export function selectPdfItems<T extends { id: string; included?: boolean | null; total: number }>(
+  items: T[],
+  totals: { subtotal: number; discount: number; total: number },
+  itemIds?: string[] | null
+): { items: T[]; subtotal: number; discount: number; total: number; partial: boolean } {
+  const inQuote = items.filter((i) => i.included !== false);
+  const ids = itemIds?.length ? new Set(itemIds) : null;
+  if (ids) {
+    const quoteIds = new Set(inQuote.map((i) => i.id));
+    if ([...ids].some((id) => !quoteIds.has(id))) throw new QuoteRuleError("Ambiente do PDF inválido ou fora do orçamento");
+  }
+  const selected = ids ? inQuote.filter((i) => ids.has(i.id)) : inQuote;
+  if (!selected.length) throw new QuoteRuleError("Marque pelo menos um ambiente para sair no PDF");
+  if (!ids || selected.length === inQuote.length) return { items: selected, ...totals, partial: false };
+  const subtotal = r2(selected.reduce((s, i) => s + i.total, 0));
+  const discount = totals.subtotal > 0 ? Math.min(subtotal, r2((totals.discount * subtotal) / totals.subtotal)) : 0;
+  return { items: selected, subtotal, discount, total: r2(subtotal - discount), partial: true };
+}
+
 /** Cômodos do orçamento, sem repetir e na ordem em que aparecem (item sem cômodo entra pela descrição). */
 export function quoteRooms(items: { room?: string | null; description: string }[]): string[] {
   const seen = new Set<string>();

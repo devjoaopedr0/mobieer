@@ -54,7 +54,7 @@ type Quote = {
   opportunity: { id: string; title: string } | null;
   project: { id: string; code: string; name: string } | null;
   seller: { id: string; name: string };
-  items: { room: string | null; description: string; quantity: number; unitCost: number; unitPrice: number; total: number; special?: boolean; included?: boolean; corpo?: string | null; porta?: string | null; puxador?: string | null; complemento?: string | null; modelo?: string | null }[];
+  items: { id: string; room: string | null; description: string; quantity: number; unitCost: number; unitPrice: number; total: number; special?: boolean; included?: boolean; corpo?: string | null; porta?: string | null; puxador?: string | null; complemento?: string | null; modelo?: string | null }[];
   commissions: { userId: string | null; referrerId?: string | null; name: string; role: string; percent: number; amount: number }[];
   /** o que paga comissão: o total sem os itens especiais */
   commissionBase?: number;
@@ -1183,6 +1183,15 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
   const [note, setNote] = useState("");
   const released = quote.approval.status === "NOT_REQUIRED" || quote.approval.status === "APPROVED";
   const manage = can("commercial.quotes.manage");
+  // filtro de impressão do PDF: não altera o orçamento salvo; depois do envio, é a única escolha liberada
+  const pdfItems = quote.items.filter((i) => i.included !== false);
+  const [pdfIds, setPdfIds] = useState<string[]>(() => pdfItems.map((i) => i.id));
+  const pdfSelected = pdfItems.filter((i) => pdfIds.includes(i.id));
+  const pdfPickable = manage && pdfItems.length > 1 && !EDITABLE.includes(quote.status);
+  const pdfSubtotal = pdfSelected.reduce((s, i) => s + i.total, 0);
+  const pdfDiscount = quote.subtotal > 0 ? Math.min(pdfSubtotal, Math.round((quote.discount * pdfSubtotal / quote.subtotal + Number.EPSILON) * 100) / 100) : 0;
+  const pdfTotal = pdfSelected.length === pdfItems.length ? quote.total : Math.round((pdfSubtotal - pdfDiscount + Number.EPSILON) * 100) / 100;
+  const togglePdfItem = (id: string) => setPdfIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
   // liberar e registrar/desfazer o aceite: só o perfil "Liberação de orçamento"
   // perfil de liberação: desfaz o aceite, muda comissões no aceite e pode não lançar no financeiro
   const fullAccept = can("commercial.quotes.accept");
@@ -1194,10 +1203,12 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
   const approverNames = approvers.data?.map((u) => u.name).join(", ") || "o responsável pela liberação";
 
   const run = useMutation({
-    mutationFn: async (action: "pdf" | "sent" | "accepted" | "rejected" | "version" | "delete" | "decide" | "cancelContract" | "cancelQuote" | "reactivate" | "competence") => {
+    mutationFn: async (input: "pdf" | "sent" | "accepted" | "rejected" | "version" | "delete" | "decide" | "cancelContract" | "cancelQuote" | "reactivate" | "competence" | { action: "pdf"; itemIds: string[] }) => {
+      const action = typeof input === "string" ? input : input.action;
       const base = `/commercial/quotes/${quote.id}`;
       if (action === "pdf") {
-        const r = await apiPost<{ data: { downloadUrl: string }; message: string }>(`${base}/pdf`);
+        const body = typeof input === "string" ? {} : { itemIds: input.itemIds };
+        const r = await apiPost<{ data: { downloadUrl: string; total: string; items: number }; message: string }>(`${base}/pdf`, body);
         await apiDownload(r.data.downloadUrl.replace(/^\/api/, ""), `orcamento-${quote.number.toLowerCase()}${quote.version > 1 ? `-v${quote.version}` : ""}.pdf`);
         return r.message;
       }
@@ -1267,7 +1278,30 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
         )}
         {manage && (
           <>
-            <Button size="sm" variant="outline" disabled={!released || run.isPending} onClick={() => run.mutate("pdf")}><FileDown className="mr-1 h-4 w-4" /> Gerar PDF</Button>
+            {pdfPickable && (
+              <div className="space-y-2 rounded-lg border border-border p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-medium">Ambientes no PDF</p>
+                  <span className="text-xs text-muted-foreground">{pdfSelected.length} de {pdfItems.length}</span>
+                </div>
+                <div className="max-h-40 space-y-1 overflow-auto pr-1">
+                  {pdfItems.map((it) => (
+                    <label key={it.id} className="flex items-start gap-2 text-xs">
+                      <input type="checkbox" className="mt-0.5" checked={pdfIds.includes(it.id)} onChange={() => togglePdfItem(it.id)} />
+                      <span className="flex-1">
+                        {it.room || it.description}
+                        <span className="ml-1 text-muted-foreground">{formatCurrency(it.total)}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  O PDF sai só com os marcados ({formatCurrency(pdfTotal)}). O orçamento salvo e o valor do contrato não mudam.
+                </p>
+                {pdfSelected.length === 0 && <p className="text-xs text-destructive">Marque pelo menos um ambiente.</p>}
+              </div>
+            )}
+            <Button size="sm" variant="outline" disabled={!released || run.isPending || (pdfPickable && pdfSelected.length === 0)} onClick={() => run.mutate(pdfPickable ? { action: "pdf", itemIds: pdfSelected.map((i) => i.id) } : "pdf")}><FileDown className="mr-1 h-4 w-4" /> Gerar PDF</Button>
             {(quote.status === "DRAFT" || quote.status === "NEGOTIATION") && (
               <Button size="sm" variant="outline" disabled={!released || run.isPending} onClick={() => run.mutate("sent")}><Send className="mr-1 h-4 w-4" /> Marcar como enviado</Button>
             )}
