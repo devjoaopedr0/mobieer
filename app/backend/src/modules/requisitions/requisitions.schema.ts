@@ -3,9 +3,9 @@ import { z } from "zod";
 
 const nullableText = (max = 500) => z.string().trim().max(max).optional().nullable();
 /** tipo do item, na coluna TIPO da folha (texto no banco: valores antigos continuam valendo) */
-export const SUPPLY_TYPES = ["INSUMO", "FERRAGEM", "FERRAMENTA", "PERFIL", "PUXADOR", "ACESSORIOS", "OUTRO"] as const;
+export const SUPPLY_TYPES = ["INSUMO", "FERRAGEM", "FERRAMENTA", "PERFIL", "PUXADOR", "ACESSORIOS", "METALON", "VIDRO", "OUTRO"] as const;
 export const SUPPLY_TYPE_LABEL: Record<(typeof SUPPLY_TYPES)[number], string> = {
-  INSUMO: "Insumo", FERRAGEM: "Ferragem", FERRAMENTA: "Ferramenta", PERFIL: "Perfil", PUXADOR: "Puxador", ACESSORIOS: "Acessórios", OUTRO: "Outro",
+  INSUMO: "Insumo", FERRAGEM: "Ferragem", FERRAMENTA: "Ferramenta", PERFIL: "Perfil", PUXADOR: "Puxador", ACESSORIOS: "Acessórios", METALON: "Metalon", VIDRO: "Vidro / espelho", OUTRO: "Outro",
 };
 
 export const requisitionItemSchema = z.object({
