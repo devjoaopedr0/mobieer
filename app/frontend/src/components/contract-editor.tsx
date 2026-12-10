@@ -205,6 +205,8 @@ export function ContractEditor(props: {
   onDiscard?: () => void;
   /** valores de agora no sistema e o nome de cada campo: marca o que foi editado à mão */
   fields?: { values: Record<string, string>; labels: Record<string, string> };
+  /** botão a mais no rodapé; `save` grava o texto como está antes de seguir */
+  extra?: (api: { save: () => Promise<void> }) => ReactNode;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [blanks, setBlanks] = useState(0);
@@ -464,6 +466,7 @@ export function ContractEditor(props: {
               Regenerar do zero
             </Button>
           )}
+          {props.extra?.({ save: flushSave })}
           <Button variant="outline" disabled={props.pending} onClick={close}>Fechar</Button>
           <Button
             disabled={props.pending}

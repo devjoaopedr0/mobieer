@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -9,6 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiDownload, apiGet, apiPost, apiPut } from "@/services/api";
 import { errorMessage } from "@/lib/errors";
+import { RepaymentButton } from "@/components/quote-repayment";
+import { useAuth } from "@/hooks/use-auth";
 
 /** Dados que montam o contrato (cliente, projeto, orçamento, pagamento). */
 export type ContractPayload = { clientId: string; projectId?: string | null; quoteId?: string | null } & Record<string, unknown>;
@@ -47,6 +49,22 @@ function tablesOf(html: string): Extract<DocBlock, { t: "table" }>[] {
   return serializeContract(div).filter((b): b is Extract<DocBlock, { t: "table" }> => b.t === "table");
 }
 const headOf = (t: Extract<DocBlock, { t: "table" }>) => (t.rows[0] ?? []).join("|");
+
+/** Linhas do quadro do pagamento que saem do orçamento ("Condição Pagto: …") e acompanham as parcelas. */
+const PAY_LABELS = ["Condição Pagto", "Forma Pagto", "Parcelamento"];
+const plainOf = (b: DocBlock) => (b.t === "table" ? "" : b.runs.map((r) => r.text).join("")).trim();
+const payLabelOf = (b: DocBlock) => (b.t === "p" ? PAY_LABELS.find((l) => plainOf(b).startsWith(`${l}:`)) ?? null : null);
+/** As linhas do pagamento no HTML de agora, por rótulo. */
+function payLinesOf(html: string): Map<string, DocBlock> {
+  const div = document.createElement("div");
+  div.innerHTML = html;
+  const out = new Map<string, DocBlock>();
+  for (const b of serializeContract(div)) {
+    const l = payLabelOf(b);
+    if (l && !out.has(l)) out.set(l, b);
+  }
+  return out;
+}
 function tableName(t: Extract<DocBlock, { t: "table" }>) {
   const h = headOf(t).toUpperCase();
   if (h.includes("PARCELA")) return "Parcelas e vencimentos";
@@ -77,6 +95,9 @@ function diffSaved(saved: NonNullable<SavedText>, preview: Preview) {
       const f = fresh.find((x) => headOf(x) === headOf(t));
       return f && JSON.stringify(f.rows) !== JSON.stringify(t.rows) ? [tableName(t)] : [];
     });
+  // condição, forma e parcelamento escritos no quadro do pagamento
+  const pay = payLinesOf(preview.html);
+  if (saved.doc.some((b) => { const l = payLabelOf(b); return !!l && !!pay.get(l) && plainOf(pay.get(l)!) !== plainOf(b); })) tables.push("Condição e forma de pagamento");
   // adendo aceito depois do texto salvo: a cláusula dos adendos mudou
   const clause = preview.values["clausula.adendos"] ?? "";
   if (clause && !saved.doc.some((b) => b.t !== "table" && b.runs.map((r) => r.text).join("") === clause)) {
@@ -101,6 +122,7 @@ function addendaText(doc: DocBlock[]) {
 /** Atualiza o texto salvo: campos não editados à mão recebem o valor de agora; os quadros e a cláusula dos adendos, os de agora. */
 function applyUpdate(saved: NonNullable<SavedText>, preview: Preview): DocBlock[] {
   const fresh = tablesOf(preview.html);
+  const pay = payLinesOf(preview.html);
   const values = stable(preview.values);
   const clause = preview.values["clausula.adendos"] ?? "";
   const doc = [...saved.doc];
@@ -116,6 +138,8 @@ function applyUpdate(saved: NonNullable<SavedText>, preview: Preview): DocBlock[
   }
   return doc.map((b) => {
     if (b.t === "table") return fresh.find((x) => headOf(x) === headOf(b)) ?? b;
+    const payLabel = payLabelOf(b);
+    if (payLabel && pay.get(payLabel)) return pay.get(payLabel)!;
     return {
       ...b,
       runs: b.runs.map((r) => {
@@ -136,6 +160,9 @@ function applyUpdate(saved: NonNullable<SavedText>, preview: Preview): DocBlock[
  */
 export function useContractFlow(opts: { templateId: string | null; payload: () => ContractPayload; onGenerated?: (doc: Generated) => void }) {
   const qc = useQueryClient();
+  const { can } = useAuth();
+  // voltando da troca da forma de pagamento: o texto é atualizado sem perguntar
+  const afterPayment = useRef(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [step, setStep] = useState<Step | null>(null);
   const [options, setOptions] = useState<Options | null>(null);
@@ -158,6 +185,12 @@ export function useContractFlow(opts: { templateId: string | null; payload: () =
       return { p, target, saved };
     },
     onSuccess: ({ p, target, saved }) => {
+      if (saved?.doc.length && afterPayment.current) {
+        afterPayment.current = false;
+        update.mutate({ kind: "changed", preview: p, target, saved, ...diffSaved(saved, p) });
+        return;
+      }
+      afterPayment.current = false;
       if (saved?.doc.length) {
         const d = diffSaved(saved, p);
         if (d.changes.length || d.tables.length || d.legacy) setStep({ kind: "changed", preview: p, target, saved, ...d });
@@ -185,7 +218,7 @@ export function useContractFlow(opts: { templateId: string | null; payload: () =
       return { s, doc, o };
     },
     onSuccess: ({ s, doc, o }) => {
-      toast.success("Contrato atualizado com os dados de agora. Confira os campos editados à mão.");
+      toast.success(s.tables.includes("Parcelas e vencimentos") || s.tables.includes("Condição e forma de pagamento") ? "Parcelas, vencimentos e forma de pagamento atualizados no contrato. Confira e gere o PDF." : "Contrato atualizado com os dados de agora. Confira os campos editados à mão.");
       openEditor(s.preview, s.target, blocksToHtml(doc), new Date().toISOString(), o);
     },
     onError: (e) => toast.error(errorMessage(e, "Não foi possível atualizar o contrato")),
@@ -263,13 +296,30 @@ export function useContractFlow(opts: { templateId: string | null; payload: () =
       html={draft.html}
       savedAt={draft.savedAt}
       fields={draft.fields}
-      description="Corrija o que precisar direto no texto: cláusulas, forma de pagamento, valores e datas das parcelas. Campo do sistema editado à mão fica marcado em amarelo. Tudo é salvo sozinho; o PDF só muda quando você gerar de novo. O financeiro continua com as parcelas do orçamento."
+      description="Corrija o que precisar direto no texto. Para mudar a forma de pagamento, as parcelas e os vencimentos, use o botão Mudar forma de pagamento: ele refaz as parcelas no financeiro e atualiza o contrato. Campo do sistema editado à mão fica marcado em amarelo. Tudo é salvo sozinho; o PDF só muda quando você gerar de novo. Mudar as parcelas digitando no texto não muda o financeiro."
       confirmLabel="Gerar PDF e enviar ao cliente"
       pending={generate.isPending || discard.isPending}
       onAutosave={autosave}
       onDiscard={() => discard.mutate(draft.target)}
       onConfirm={(doc) => generate.mutate(doc)}
       onClose={() => setDraft(null)}
+      extra={(api) => {
+        const quoteId = opts.payload().quoteId;
+        if (!quoteId || !can("commercial.manage")) return null;
+        return (
+          <RepaymentButton
+            quote={{ id: quoteId }}
+            label="Mudar forma de pagamento"
+            note="Ao gravar, as parcelas em aberto são refeitas no financeiro e o contrato aberto é atualizado: tabela de parcelas, condição e forma de pagamento. O resto do texto fica como está."
+            onChanged={async () => {
+              await api.save();
+              setDraft(null);
+              afterPayment.current = true;
+              open.mutate(false);
+            }}
+          />
+        );
+      }}
     />
   ) : null;
 
