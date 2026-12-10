@@ -9,7 +9,8 @@ Atualizado em 10/12/2026, com as respostas do responsável pelo projeto. Base: p
 | Na `main` | 1, 2, 4, 7, 10, 13, 18, 20; ponto por dia da semana; RT em "Acertar comissões"; cronograma de montagem com ambientes do contrato; relatório anual de contratos; pendências da montagem e diário de obra (PR #65) |
 | Na `main` desde 10/12 (PR #66, merge `4cdfb7f`) | 14 (gasto por obra), 15 (custo do dia), 17 (boletos a emitir), dívida sem acordo → acordo, montadores no custo fixo, 19 (metalon e vidro na requisição), 22 e 23 (pedido de peças na área do montador, com comprimento, largura, espessura e módulo opcional) |
 | Pronto, falta testar com dados reais | 12 (RT no orçamento), 16 (parcelas do contrato no financeiro) |
-| Decididos em 10/12 (ver "Decisões"), a fazer | 3, 5, 9, 11, 21, 24, 25, ponto pelo celular |
+| Decididos em 10/12 (ver "Decisões"), a fazer | 3, 5, 9, 11, 21, ponto pelo celular |
+| Na `development`, aguardando aprovação da migration | 24 e 25 (medição e montagem por ambiente; código pronto, sem aplicar no banco) |
 | Ainda sem resposta | 6 e 8 (contrato) |
 | Decisão do responsável pelo projeto | Consultor ler só contratos da própria carteira; acesso da Camila; check "Workers Builds: mobieer-landing" falhando |
 
@@ -50,6 +51,8 @@ Problema: a seleção de ambientes fica bloqueada depois que o orçamento é env
 - Decidido: só o PDF muda; o valor salvo do orçamento fica como está.
 
 ## Etapa 3 — Itens 24 e 25: medição e montagem por ambiente
+
+Status em 10/12: implementado na `development` (visitas com ambientes próprios, cobertura da medição, ambientes da montagem com data prevista/prazo e atraso por ambiente, filtro na linha do tempo). A migration `20261210120000_medicao_e_montagem_por_ambiente` está pronta mas **não aplicada**; o código que usa as tabelas novas só sobe depois da aprovação e da migration pela porta 5432.
 
 Hoje: a visita de medição (`MeasurementVisit`) tem uma data e pode cobrir vários ambientes; o cronograma de montagem já lista os ambientes do contrato (PR #63), mas a montagem na agenda não é ligada aos ambientes.
 

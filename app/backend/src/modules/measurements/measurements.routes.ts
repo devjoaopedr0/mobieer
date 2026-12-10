@@ -8,6 +8,7 @@ import { asyncHandler } from "../../utils/asyncHandler";
 import { BadRequestError, NotFoundError } from "../../utils/ApiError";
 import { ok } from "../../utils/response";
 import { MEASUREMENT_PERIODS, decodeDrawingDataUrl, serializeVisit, techProjectDueDate, visitInclude } from "./measurements.service";
+import { roomCoverage } from "../fieldwork/room-coverage.rules";
 import { fmtVisit, sendAutomation } from "../../lib/automations";
 import { storage, buildStorageKey } from "../../lib/storage";
 import { uploadDocument } from "../../middlewares/upload";
@@ -34,6 +35,73 @@ async function notify(userId: string | null | undefined, title: string, message:
   if (!userId) return;
   await prisma.notification.create({ data: { type: "INFO", title, message, userId } });
 }
+
+// ---------------------------------------------------------------------------
+// Ambientes da visita de medição
+// ---------------------------------------------------------------------------
+
+const visitRoomInput = z.object({
+  roomId: z.string().min(1).optional().nullable(),
+  name: z.string().trim().min(1).max(120),
+  scheduledAt: z.coerce.date().optional().nullable(),
+  dueAt: z.coerce.date().optional().nullable(),
+  notes: z.string().trim().max(2000).optional().nullable(),
+});
+type VisitRoomInput = z.infer<typeof visitRoomInput>;
+
+/** Confere que os ambientes são do projeto e devolve as linhas para gravar. */
+async function resolveVisitRooms(projectId: string, rooms: VisitRoomInput[]) {
+  const ids = [...new Set(rooms.map((r) => r.roomId).filter((id): id is string => Boolean(id)))];
+  const found = ids.length
+    ? await prisma.projectRoom.findMany({ where: { id: { in: ids }, projectId }, select: { id: true, name: true } })
+    : [];
+  if (found.length !== ids.length) throw new BadRequestError("Ambiente não é deste projeto");
+  const byId = new Map(found.map((r) => [r.id, r.name]));
+  const seen = new Set<string>();
+  return rooms.map((r, position) => {
+    const name = r.roomId ? byId.get(r.roomId)! : r.name.trim();
+    const key = r.roomId ? `id:${r.roomId}` : `name:${name.toLowerCase()}`;
+    if (seen.has(key)) throw new BadRequestError("Ambiente repetido na medição");
+    seen.add(key);
+    return {
+      roomId: r.roomId ?? null,
+      name,
+      scheduledAt: r.scheduledAt ?? null,
+      dueAt: r.dueAt ?? null,
+      notes: nn(r.notes),
+      position,
+    };
+  });
+}
+
+/**
+ * Impede duas visitas abertas para o mesmo ambiente. Visita antiga sem
+ * ambientes informados continua bloqueando o projeto inteiro, como antes.
+ */
+async function openVisitConflict(projectId: string, rooms: VisitRoomInput[], ignoreId?: string) {
+  const open = await prisma.measurementVisit.findMany({
+    where: {
+      projectId,
+      status: { in: ["REQUESTED", "SCHEDULED"] },
+      ...(ignoreId ? { id: { not: ignoreId } } : {}),
+    },
+    select: { id: true, visitRooms: { select: { roomId: true, name: true } } },
+  });
+  if (!open.length) return null;
+  if (!rooms.length) return open[0];
+  const askedIds = new Set(rooms.map((r) => r.roomId).filter(Boolean));
+  const askedNames = new Set(rooms.map((r) => r.name.trim().toLowerCase()));
+  for (const visit of open) {
+    if (!visit.visitRooms.length) return visit;
+    const clash = visit.visitRooms.some(
+      (r) => (r.roomId && askedIds.has(r.roomId)) || askedNames.has(r.name.trim().toLowerCase())
+    );
+    if (clash) return visit;
+  }
+  return null;
+}
+
+const clashMessage = "Já existe uma medição em aberto para este ambiente";
 
 // GET /api/measurements?status=&projectId=
 router.get(
@@ -68,6 +136,45 @@ router.get(
   })
 );
 
+// GET /api/measurements/projects/:projectId/rooms  -> ambientes e o que já foi medido
+router.get(
+  "/projects/:projectId/rooms",
+  requirePermission("organization.read"),
+  asyncHandler(async (req, res) => {
+    const project = await ensureProject(req.params.projectId, req.user!.organizationId);
+    const [projectRooms, measures, quote] = await Promise.all([
+      prisma.projectRoom.findMany({ where: { projectId: project.id }, orderBy: [{ position: "asc" }, { createdAt: "asc" }], select: { id: true, name: true } }),
+      prisma.measurementRoom.findMany({
+        where: { supersededById: null, measurement: { projectId: project.id, status: { not: "CANCELLED" } } },
+        select: { roomId: true, name: true, createdAt: true, supersededById: true, measurement: { select: { id: true, status: true, doneAt: true } } },
+      }),
+      prisma.commercialQuote.findFirst({
+        where: { projectId: project.id, status: "APPROVED", kind: "PADRAO" },
+        orderBy: { approvedAt: "desc" },
+        select: { items: { select: { room: true }, orderBy: { position: "asc" } } },
+      }),
+    ]);
+    // ambientes do contrato que ainda não foram cadastrados no projeto entram como faltantes
+    const known = new Set(projectRooms.map((r) => r.name.trim().toLowerCase()));
+    const contractRooms = [...new Set((quote?.items ?? []).map((i) => i.room?.trim()).filter((r): r is string => Boolean(r)))]
+      .filter((name) => !known.has(name.toLowerCase()))
+      .map((name) => ({ id: null, name }));
+    const coverage = roomCoverage(
+      [...projectRooms, ...contractRooms],
+      measures.map((m) => ({
+        roomId: m.roomId,
+        name: m.name,
+        supersededById: m.supersededById,
+        visitId: m.measurement.id,
+        visitStatus: m.measurement.status,
+        doneAt: m.measurement.doneAt,
+        createdAt: m.createdAt,
+      }))
+    );
+    return ok(res, { ...coverage, projectRooms });
+  })
+);
+
 // POST /api/measurements/projects/:projectId  -> equipe cria/agenda direto
 router.post(
   "/projects/:projectId",
@@ -82,31 +189,38 @@ router.post(
         preferredPeriod: z.enum(MEASUREMENT_PERIODS).optional().nullable(),
         clientNotes: z.string().trim().max(2000).optional().nullable().or(z.literal("")),
         teamNotes: z.string().trim().max(2000).optional().nullable().or(z.literal("")),
+        rooms: z.array(visitRoomInput).max(60).optional(),
       })
       .parse(req.body);
 
-    const open = await prisma.measurementVisit.findFirst({
-      where: { projectId: project.id, status: { in: ["REQUESTED", "SCHEDULED"] } },
-      select: { id: true },
-    });
-    if (open) throw new BadRequestError("Já existe uma medição em aberto para este projeto");
+    const roomRows = await resolveVisitRooms(
+      project.id,
+      (input.rooms ?? []).map((r) => ({ ...r, scheduledAt: r.scheduledAt ?? input.scheduledAt ?? null }))
+    );
+    const open = await openVisitConflict(project.id, input.rooms ?? []);
+    if (open) throw new BadRequestError(clashMessage);
 
     if (input.technicianId) {
       const t = await prisma.user.findFirst({ where: { id: input.technicianId, organizationId: req.user!.organizationId }, select: { id: true } });
       if (!t) throw new BadRequestError("Técnico inválido");
     }
 
+    // a data da visita pode vir do primeiro ambiente agendado
+    const firstRoomDate = roomRows.map((r) => r.scheduledAt).filter((d): d is Date => Boolean(d)).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
+    const scheduledAt = input.scheduledAt ?? firstRoomDate;
+
     const visit = await prisma.measurementVisit.create({
       data: {
         organizationId: req.user!.organizationId,
         projectId: project.id,
-        status: input.scheduledAt ? "SCHEDULED" : "REQUESTED",
+        status: scheduledAt ? "SCHEDULED" : "REQUESTED",
         preferredDates: input.preferredDates ?? [],
         preferredPeriod: input.preferredPeriod ?? null,
         clientNotes: nn(input.clientNotes),
-        scheduledAt: input.scheduledAt ?? null,
+        scheduledAt,
         technicianId: input.technicianId ?? null,
         teamNotes: nn(input.teamNotes),
+        ...(roomRows.length ? { visitRooms: { create: roomRows } } : {}),
       },
       include: visitInclude,
     });
@@ -142,6 +256,7 @@ router.patch(
         technicianId: z.string().min(1).optional().nullable(),
         teamNotes: z.string().trim().max(2000).optional().nullable().or(z.literal("")),
         action: z.enum(["schedule", "cancel", "reopen"]).optional(),
+        rooms: z.array(visitRoomInput).max(60).optional(),
       })
       .parse(req.body);
 
@@ -150,9 +265,18 @@ router.patch(
       if (!t) throw new BadRequestError("Técnico inválido");
     }
 
+    const roomRows = input.rooms === undefined
+      ? null
+      : await resolveVisitRooms(cur.projectId, input.rooms.map((r) => ({ ...r, scheduledAt: r.scheduledAt ?? input.scheduledAt ?? null })));
+    if (input.rooms !== undefined) {
+      const open = await openVisitConflict(cur.projectId, input.rooms, cur.id);
+      if (open) throw new BadRequestError(clashMessage);
+    }
+
     const data: Prisma.MeasurementVisitUpdateInput = {
       scheduledAt: input.scheduledAt === undefined ? undefined : input.scheduledAt,
       teamNotes: input.teamNotes === undefined ? undefined : nn(input.teamNotes),
+      ...(roomRows ? { visitRooms: { deleteMany: {}, create: roomRows } } : {}),
       technician:
         input.technicianId === undefined
           ? undefined
@@ -218,6 +342,8 @@ router.post(
       },
       include: visitInclude,
     });
+    // os ambientes previstos nesta visita ficam concluídos junto com ela
+    await prisma.measurementVisitRoom.updateMany({ where: { visitId: cur.id, doneAt: null }, data: { doneAt } });
     await notify(
       visit.project?.managerId,
       "Medição concluída",

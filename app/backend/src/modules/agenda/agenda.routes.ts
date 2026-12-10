@@ -8,6 +8,7 @@ router.get("/metrics",requirePermission("agenda.read"),c.metrics);
 // andamento das montagens: situação, duração, conflitos e indicadores do período
 router.get("/assembly-board",requirePermission("agenda.read"),c.assemblyBoard);
 router.get("/types",requirePermission("agenda.read"),c.types);
+router.get("/projects/:projectId/rooms",requirePermission("agenda.read"),c.projectRooms);
 router.post("/types",requirePermission("agenda.types.manage"),c.createType);
 router.get("/employees",requirePermission("agenda.read"),c.employees);
 router.post("/attachments",requirePermission("agenda.create"),uploadAttachment.single("file"),c.upload);

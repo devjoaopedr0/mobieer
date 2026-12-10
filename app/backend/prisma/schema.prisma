@@ -1072,6 +1072,7 @@ model AgendaEvent {
   participants           AgendaParticipant[]
   reminders              AgendaReminder[]
   attachments            AgendaAttachment[]
+  rooms                  AgendaEventRoom[]
   history                AgendaEventHistory[]
   activities             Activity[]
   kanbanTasks            KanbanTask[]
@@ -3131,9 +3132,48 @@ model MeasurementVisit {
   updatedAt        DateTime                @updatedAt
   attachments      MeasurementAttachment[]
   rooms            MeasurementRoom[]
+  visitRooms       MeasurementVisitRoom[]
 
   @@index([organizationId, status])
   @@index([projectId])
+}
+
+/// Ambientes previstos numa visita de medição. Cada visita pode cobrir um
+/// conjunto próprio de ambientes, com data prevista e prazo especial.
+model MeasurementVisitRoom {
+  id          String           @id @default(cuid())
+  visitId     String
+  visit       MeasurementVisit @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  roomId      String?
+  room        ProjectRoom?     @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  name        String
+  scheduledAt DateTime?        @db.Date
+  dueAt       DateTime?        @db.Date
+  doneAt      DateTime?
+  notes       String?          @db.Text
+  position    Int              @default(0)
+
+  @@index([visitId, position])
+  @@index([roomId])
+}
+
+/// Ambientes de uma montagem agendada. Cada ambiente tem a própria data
+/// prevista e o próprio prazo especial, independentes do fim da montagem.
+model AgendaEventRoom {
+  id           String       @id @default(cuid())
+  eventId      String
+  event        AgendaEvent  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  roomId       String?
+  room         ProjectRoom? @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  name         String
+  scheduledFor DateTime?    @db.Date
+  dueAt        DateTime?    @db.Date
+  doneAt       DateTime?
+  notes        String?      @db.Text
+  position     Int          @default(0)
+
+  @@index([eventId, position])
+  @@index([roomId])
 }
 
 // ============================================================
@@ -4532,6 +4572,8 @@ model ProjectRoom {
   notes        String?                  @db.Text
   position     Int                      @default(0)
   measurements MeasurementRoom[]
+  measurementVisits MeasurementVisitRoom[]
+  agendaEventRooms AgendaEventRoom[]
   diaryEntries InstallationDiaryEntry[]
   inspectionRooms SiteInspectionRoom[]
   createdAt    DateTime                 @default(now())

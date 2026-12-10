@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { CalendarCheck, CheckCircle2, Clock, Loader2, Paperclip, Ruler } from "lucide-react";
@@ -19,6 +19,16 @@ import { errorMessage } from "@/lib/utils";
 import { MeasurementAttachments } from "@/components/measurement-attachments";
 import { MeasurementDrawings } from "@/components/measurement-drawings";
 
+export type VisitRoomPlan = {
+  id?: string;
+  roomId: string | null;
+  name: string;
+  scheduledAt: string | null;
+  dueAt: string | null;
+  doneAt?: string | null;
+  notes?: string | null;
+};
+
 export type MeasurementVisit = {
   id: string;
   status: "REQUESTED" | "SCHEDULED" | "DONE" | "CANCELLED";
@@ -35,6 +45,7 @@ export type MeasurementVisit = {
   confirmation?: "AWAITING" | "CONFIRMED" | "RESCHEDULE_REQUESTED" | null;
   clientConfirmedAt?: string | null;
   project?: { id: string; code: string; name: string; clientName: string | null };
+  rooms?: VisitRoomPlan[];
 };
 type Person = { id: string; name: string };
 
@@ -52,14 +63,112 @@ function toLocalInput(v: string | null) {
   return new Date(d.getTime() - off * 60000).toISOString().slice(0, 16);
 }
 
+/** Data pura (DATE no banco): formata em UTC para não voltar um dia no Brasil. */
+const fmtDay = (v: string | null | undefined) => (v ? new Date(v).toISOString().slice(0, 10).split("-").reverse().join("/") : "—");
+const dayInput = (v: string | null | undefined) => (v ? new Date(v).toISOString().slice(0, 10) : "");
+
+type CoverageRoomOption = { id: string | null; name: string; measured: boolean; measuredAt: string | null };
+type CoverageResponse = { rooms: CoverageRoomOption[]; measuredCount: number; missingCount: number; missing: string[] };
+
+const roomKey = (r: { roomId?: string | null; name: string }) => (r.roomId ? `id:${r.roomId}` : `name:${r.name.trim().toLowerCase()}`);
+
+/**
+ * Ambientes da visita. A lista vem do cadastro da obra (mais os ambientes do
+ * contrato que ainda não foram cadastrados); cada marcado ganha a própria data
+ * prevista e o prazo especial.
+ */
+function RoomPlanPicker({ projectId, value, onChange }: { projectId?: string | null; value: VisitRoomPlan[]; onChange: (rooms: VisitRoomPlan[]) => void }) {
+  const [free, setFree] = useState("");
+  const q = useQuery({
+    queryKey: ["measure-project-rooms", projectId],
+    queryFn: () => apiGet<{ data: CoverageResponse }>(`/measurements/projects/${projectId}/rooms`),
+    enabled: Boolean(projectId),
+  });
+  if (!projectId) return <p className="text-xs text-muted-foreground">Escolha o projeto para ver os ambientes.</p>;
+  const options = q.data?.data.rooms ?? [];
+  const selected = new Set(value.map(roomKey));
+  const add = (roomId: string | null, name: string) => {
+    if (selected.has(roomKey({ roomId, name }))) return;
+    onChange([...value, { roomId, name, scheduledAt: null, dueAt: null }]);
+  };
+  const remove = (key: string) => onChange(value.filter((r) => roomKey(r) !== key));
+  const update = (index: number, patch: Partial<VisitRoomPlan>) => onChange(value.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-1.5">
+        {options.map((o) => {
+          const key = roomKey({ roomId: o.id, name: o.name });
+          const on = selected.has(key);
+          return (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={on}
+              onClick={() => (on ? remove(key) : add(o.id, o.name))}
+              className={`rounded-full border px-2.5 py-1 text-xs ${on ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted"} ${o.measured ? "font-medium" : ""}`}
+              title={o.measured ? "Já medido" : "Ainda não medido"}
+            >
+              {on ? "✓ " : ""}{o.name}{o.measured ? " · medido" : ""}
+            </button>
+          );
+        })}
+        {!options.length && !q.isLoading && <span className="text-xs text-muted-foreground">Nenhum ambiente cadastrado nesta obra.</span>}
+      </div>
+      <div className="flex gap-2">
+        <Input
+          className="h-8 text-xs"
+          placeholder="Outro ambiente (fora do cadastro)"
+          value={free}
+          onChange={(e) => setFree(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              if (free.trim()) { add(null, free.trim()); setFree(""); }
+            }
+          }}
+        />
+        <Button type="button" size="sm" variant="outline" disabled={!free.trim()} onClick={() => { add(null, free.trim()); setFree(""); }}>Adicionar</Button>
+      </div>
+      {value.length > 0 && (
+        <div className="space-y-1.5 rounded-md border border-dashed p-2">
+          {value.map((r, i) => (
+            <div key={roomKey(r)} className="grid items-end gap-1.5 sm:grid-cols-[1fr_130px_130px_auto]">
+              <span className="text-xs font-medium">{r.name}</span>
+              <label className="space-y-0.5 text-[11px] text-muted-foreground">
+                Data prevista
+                <Input type="date" className="h-8 text-xs" value={dayInput(r.scheduledAt)} onChange={(e) => update(i, { scheduledAt: e.target.value || null })} />
+              </label>
+              <label className="space-y-0.5 text-[11px] text-muted-foreground">
+                Prazo especial
+                <Input type="date" className="h-8 text-xs" value={dayInput(r.dueAt)} onChange={(e) => update(i, { dueAt: e.target.value || null })} />
+              </label>
+              <Button type="button" size="sm" variant="ghost" className="text-destructive" onClick={() => remove(roomKey(r))}>Remover</Button>
+            </div>
+          ))}
+          <p className="text-[11px] text-muted-foreground">Sem data no ambiente, vale a data da visita. O prazo especial não muda o prazo da obra.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ============================ hooks ============================ */
+
+const roomsPayload = (rooms?: VisitRoomPlan[]) =>
+  (rooms ?? []).map((r) => ({
+    roomId: r.roomId ?? null,
+    name: r.name,
+    scheduledAt: r.scheduledAt || null,
+    dueAt: r.dueAt || null,
+  }));
 
 function useMeasurementActions(invalidate: () => void) {
   const qc = useQueryClient();
   const done = () => { invalidate(); qc.invalidateQueries({ queryKey: ["notifications"] }); };
   const schedule = useMutation({
-    mutationFn: ({ id, scheduledAt, technicianId, teamNotes }: { id: string; scheduledAt: string; technicianId: string | null; teamNotes: string }) =>
-      apiPatch(`/measurements/${id}`, { action: "schedule", scheduledAt: new Date(scheduledAt).toISOString(), technicianId: technicianId || null, teamNotes: teamNotes || null }),
+    mutationFn: ({ id, scheduledAt, technicianId, teamNotes, rooms }: { id: string; scheduledAt: string; technicianId: string | null; teamNotes: string; rooms?: VisitRoomPlan[] }) =>
+      apiPatch(`/measurements/${id}`, { action: "schedule", scheduledAt: new Date(scheduledAt).toISOString(), technicianId: technicianId || null, teamNotes: teamNotes || null, rooms: roomsPayload(rooms) }),
     onSuccess: () => { toast.success("Medição agendada"); done(); },
     onError: (e) => toast.error(errorMessage(e, "Falha ao agendar")),
   });
@@ -74,12 +183,13 @@ function useMeasurementActions(invalidate: () => void) {
     onError: (e) => toast.error(errorMessage(e, "Falha ao cancelar")),
   });
   const create = useMutation({
-    mutationFn: ({ projectId, scheduledAt, technicianId, teamNotes, clientNotes }: { projectId: string; scheduledAt: string | null; technicianId: string | null; teamNotes?: string; clientNotes?: string }) =>
+    mutationFn: ({ projectId, scheduledAt, technicianId, teamNotes, clientNotes, rooms }: { projectId: string; scheduledAt: string | null; technicianId: string | null; teamNotes?: string; clientNotes?: string; rooms?: VisitRoomPlan[] }) =>
       apiPost(`/measurements/projects/${projectId}`, {
         scheduledAt: scheduledAt ? new Date(scheduledAt).toISOString() : null,
         technicianId: technicianId || null,
         teamNotes: teamNotes?.trim() || null,
         clientNotes: clientNotes?.trim() || null,
+        rooms: roomsPayload(rooms),
       }),
     onSuccess: () => { toast.success("Medição criada"); done(); },
     onError: (e) => toast.error(errorMessage(e, "Falha ao criar")),
@@ -101,7 +211,7 @@ export function MeasurementCard({
   const { schedule, markDone, cancel } = useMeasurementActions(invalidate);
   const [dlg, setDlg] = useState<null | "schedule" | "done">(null);
   const [showFiles, setShowFiles] = useState(false);
-  const [sf, setSf] = useState({ scheduledAt: "", technicianId: "", teamNotes: "" });
+  const [sf, setSf] = useState({ scheduledAt: "", technicianId: "", teamNotes: "", rooms: [] as VisitRoomPlan[] });
   const [df, setDf] = useState("");
 
   const openSchedule = () => {
@@ -109,6 +219,7 @@ export function MeasurementCard({
       scheduledAt: toLocalInput(visit.scheduledAt),
       technicianId: visit.technician?.id ?? "",
       teamNotes: visit.teamNotes ?? "",
+      rooms: (visit.rooms ?? []).map((r) => ({ ...r, scheduledAt: dayInput(r.scheduledAt) || null, dueAt: dayInput(r.dueAt) || null })),
     });
     setDlg("schedule");
   };
@@ -169,6 +280,17 @@ export function MeasurementCard({
           </p>
         )}
         {visit.teamNotes && visit.status !== "REQUESTED" && <p className="text-xs text-muted-foreground">{visit.teamNotes}</p>}
+        {!!visit.rooms?.length && (
+          <div className="flex flex-wrap gap-1 pt-1">
+            {visit.rooms.map((r) => (
+              <span key={r.id ?? roomKey(r)} className={`rounded-full border px-2 py-0.5 text-[11px] ${r.doneAt ? "border-success/40 bg-success/10" : "border-border"}`}>
+                {r.doneAt ? "✓ " : ""}{r.name}
+                {r.scheduledAt ? ` · ${fmtDay(r.scheduledAt)}` : ""}
+                {r.dueAt ? ` · prazo ${fmtDay(r.dueAt)}` : ""}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2">
@@ -222,6 +344,10 @@ export function MeasurementCard({
               </Select>
             </div>
             <div className="space-y-2">
+              <Label>Ambientes desta visita</Label>
+              <RoomPlanPicker projectId={visit.project?.id} value={sf.rooms} onChange={(rooms) => setSf({ ...sf, rooms })} />
+            </div>
+            <div className="space-y-2">
               <Label>Observações da equipe</Label>
               <Textarea rows={2} value={sf.teamNotes} onChange={(e) => setSf({ ...sf, teamNotes: e.target.value })} />
             </div>
@@ -267,24 +393,42 @@ export function MeasurementCard({
 
 export function MeasurementProjectPanel({ projectId, canManage }: { projectId: string; canManage: boolean }) {
   const qc = useQueryClient();
+  const [creating, setCreating] = useState(false);
   const key = ["measurements", "project", projectId];
   const visits = useQuery({ queryKey: key, queryFn: () => apiGet<{ data: MeasurementVisit[] }>(`/measurements/projects/${projectId}`) });
   const people = useQuery({ queryKey: ["org-people"], queryFn: () => apiGet<{ data: Person[] }>("/organization/people") });
-  const invalidate = () => qc.invalidateQueries({ queryKey: key });
-  const { create } = useMeasurementActions(invalidate);
+  const coverage = useQuery({ queryKey: ["measure-project-rooms", projectId], queryFn: () => apiGet<{ data: CoverageResponse }>(`/measurements/projects/${projectId}/rooms`) });
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: key });
+    qc.invalidateQueries({ queryKey: ["measure-project-rooms", projectId] });
+  };
 
   if (visits.isLoading) return <PageSkeleton />;
   const list = visits.data?.data ?? [];
-  const hasOpen = list.some((v) => v.status === "REQUESTED" || v.status === "SCHEDULED");
+  const cov = coverage.data?.data;
 
   return (
     <div className="space-y-3">
-      {canManage && !hasOpen && (
+      {canManage && (
         <div className="flex justify-end">
-          <Button size="sm" variant="outline" onClick={() => create.mutate({ projectId, scheduledAt: null, technicianId: null })} disabled={create.isPending}>
-            {create.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Ruler className="mr-2 h-4 w-4" />}
-            Nova medição
+          <Button size="sm" variant="outline" onClick={() => setCreating(true)}>
+            <Ruler className="mr-2 h-4 w-4" /> Nova medição
           </Button>
+        </div>
+      )}
+      {cov && cov.rooms.length > 0 && (
+        <div className="rounded-lg border border-border p-3">
+          <p className="text-sm font-medium">
+            Medição por ambiente: {cov.measuredCount} de {cov.rooms.length} medidos
+            {cov.missingCount > 0 ? ` · faltam ${cov.missingCount}` : " · tudo medido"}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-1">
+            {cov.rooms.map((r) => (
+              <span key={roomKey({ roomId: r.id, name: r.name })} className={`rounded-full border px-2 py-0.5 text-[11px] ${r.measured ? "border-success/40 bg-success/10" : "border-warning/40 bg-warning/10"}`}>
+                {r.measured ? "✓ " : "• "}{r.name}{r.measured ? "" : " — falta medir"}
+              </span>
+            ))}
+          </div>
         </div>
       )}
       {list.length === 0 ? (
@@ -294,6 +438,14 @@ export function MeasurementProjectPanel({ projectId, canManage }: { projectId: s
           <MeasurementCard key={v.id} visit={v} people={people.data?.data ?? []} canManage={canManage} invalidate={invalidate} showProject={false} />
         ))
       )}
+      <NewMeasurementDialog
+        open={creating}
+        onClose={() => setCreating(false)}
+        people={people.data?.data ?? []}
+        openProjectIds={new Set()}
+        fixedProjectId={projectId}
+        invalidate={invalidate}
+      />
     </div>
   );
 }
@@ -307,18 +459,20 @@ type ProjectOption = { id: string; code: string; name: string; client?: { id: st
  * projeto (o cliente vem dele); com data, já nasce agendada; sem data, fica
  * como solicitada para agendar depois.
  */
-function NewMeasurementDialog({ open, onClose, people, openProjectIds, invalidate }: {
+function NewMeasurementDialog({ open, onClose, people, openProjectIds, fixedProjectId, invalidate }: {
   open: boolean;
   onClose: () => void;
   people: Person[];
   /** projetos que já têm medição solicitada ou agendada */
   openProjectIds: Set<string>;
+  /** aberto de dentro da obra: o projeto já vem escolhido */
+  fixedProjectId?: string;
   invalidate: () => void;
 }) {
   const { create } = useMeasurementActions(invalidate);
-  const [f, setF] = useState({ projectId: "", scheduledAt: "", technicianId: "", teamNotes: "", clientNotes: "" });
+  const [f, setF] = useState({ projectId: fixedProjectId ?? "", scheduledAt: "", technicianId: "", teamNotes: "", clientNotes: "", rooms: [] as VisitRoomPlan[] });
   const [search, setSearch] = useState("");
-  const projects = useQuery({ queryKey: ["business-projects", "measurement-picker"], queryFn: () => apiGet<{ data: ProjectOption[] }>("/business/projects"), enabled: open });
+  const projects = useQuery({ queryKey: ["business-projects", "measurement-picker"], queryFn: () => apiGet<{ data: ProjectOption[] }>("/business/projects"), enabled: open && !fixedProjectId });
   const list = (projects.data?.data ?? []).filter((p) => {
     const t = search.trim().toLowerCase();
     return !t || `${p.code} ${p.name} ${p.client?.name ?? ""}`.toLowerCase().includes(t);
@@ -326,26 +480,35 @@ function NewMeasurementDialog({ open, onClose, people, openProjectIds, invalidat
   const picked = (projects.data?.data ?? []).find((p) => p.id === f.projectId);
   const busy = Boolean(f.projectId && openProjectIds.has(f.projectId));
   const past = Boolean(f.scheduledAt && new Date(f.scheduledAt).getTime() < Date.now() - 60_000);
-  const close = () => { setF({ projectId: "", scheduledAt: "", technicianId: "", teamNotes: "", clientNotes: "" }); setSearch(""); onClose(); };
+  useEffect(() => {
+    if (open) setF({ projectId: fixedProjectId ?? "", scheduledAt: "", technicianId: "", teamNotes: "", clientNotes: "", rooms: [] });
+  }, [open, fixedProjectId]);
+  const close = () => { setF({ projectId: fixedProjectId ?? "", scheduledAt: "", technicianId: "", teamNotes: "", clientNotes: "", rooms: [] }); setSearch(""); onClose(); };
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && close()}>
       <DialogContent className="max-w-lg">
         <DialogHeader><DialogTitle>Nova medição</DialogTitle></DialogHeader>
         <div className="space-y-3">
+          {!fixedProjectId && (
+            <div className="space-y-2">
+              <Label>Projeto</Label>
+              <Input placeholder="Buscar por código, projeto ou cliente" value={search} onChange={(e) => setSearch(e.target.value)} />
+              <Select value={f.projectId || "NONE"} onValueChange={(v) => setF({ ...f, projectId: v === "NONE" ? "" : v, rooms: [] })}>
+                <SelectTrigger aria-label="Projeto"><SelectValue placeholder={projects.isLoading ? "Carregando…" : "Escolha o projeto"} /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="NONE">Escolha o projeto</SelectItem>
+                  {list.slice(0, 100).map((p) => <SelectItem key={p.id} value={p.id}>{p.code} — {p.name}{p.client ? ` · ${p.client.name}` : ""}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              {picked && <p className="text-xs text-muted-foreground">Cliente: <span className="text-foreground">{picked.client?.name ?? "—"}</span></p>}
+            </div>
+          )}
           <div className="space-y-2">
-            <Label>Projeto</Label>
-            <Input placeholder="Buscar por código, projeto ou cliente" value={search} onChange={(e) => setSearch(e.target.value)} />
-            <Select value={f.projectId || "NONE"} onValueChange={(v) => setF({ ...f, projectId: v === "NONE" ? "" : v })}>
-              <SelectTrigger aria-label="Projeto"><SelectValue placeholder={projects.isLoading ? "Carregando…" : "Escolha o projeto"} /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="NONE">Escolha o projeto</SelectItem>
-                {list.slice(0, 100).map((p) => <SelectItem key={p.id} value={p.id}>{p.code} — {p.name}{p.client ? ` · ${p.client.name}` : ""}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            {picked && <p className="text-xs text-muted-foreground">Cliente: <span className="text-foreground">{picked.client?.name ?? "—"}</span></p>}
-            {busy && <p className="text-xs text-destructive">Este projeto já tem uma medição solicitada ou agendada — reagende a que já existe.</p>}
+            <Label>Ambientes desta visita</Label>
+            <RoomPlanPicker projectId={f.projectId || null} value={f.rooms} onChange={(rooms) => setF({ ...f, rooms })} />
           </div>
+          {busy && <p className="text-xs text-warning">Este projeto já tem uma medição em aberto. Se for para os mesmos ambientes, reagende a que existe; para outros ambientes, siga em frente.</p>}
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
               <Label>Data e hora (opcional)</Label>
@@ -376,8 +539,8 @@ function NewMeasurementDialog({ open, onClose, people, openProjectIds, invalidat
         <DialogFooter>
           <Button variant="outline" onClick={close}>Cancelar</Button>
           <Button
-            disabled={create.isPending || !f.projectId || busy || past}
-            onClick={() => create.mutate({ projectId: f.projectId, scheduledAt: f.scheduledAt || null, technicianId: f.technicianId || null, teamNotes: f.teamNotes, clientNotes: f.clientNotes }, { onSuccess: close })}
+            disabled={create.isPending || !f.projectId || past}
+            onClick={() => create.mutate({ projectId: f.projectId, scheduledAt: f.scheduledAt || null, technicianId: f.technicianId || null, teamNotes: f.teamNotes, clientNotes: f.clientNotes, rooms: f.rooms }, { onSuccess: close })}
           >
             {create.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Criar medição
           </Button>
