@@ -9,8 +9,9 @@ Atualizado em 10/12/2026, com as respostas do responsável pelo projeto. Base: p
 | Na `main` | 1, 2, 4, 7, 10, 13, 18, 20; ponto por dia da semana; RT em "Acertar comissões"; cronograma de montagem com ambientes do contrato; relatório anual de contratos; pendências da montagem e diário de obra (PR #65) |
 | Na `main` desde 10/12 (PR #66, merge `4cdfb7f`) | 14 (gasto por obra), 15 (custo do dia), 17 (boletos a emitir), dívida sem acordo → acordo, montadores no custo fixo, 19 (metalon e vidro na requisição), 22 e 23 (pedido de peças na área do montador, com comprimento, largura, espessura e módulo opcional) |
 | Pronto, falta testar com dados reais | 12 (RT no orçamento), 16 (parcelas do contrato no financeiro) |
-| Decididos em 10/12 (ver "Decisões"), a fazer | 3, 5, 9, 11, 21, ponto pelo celular |
-| Na `development`, aguardando aprovação da migration | 24 e 25 (medição e montagem por ambiente; código pronto, sem aplicar no banco) |
+| Decididos em 10/12 (ver "Decisões"), a fazer | 3, 9, 11, 21 |
+| Na `development`, PR #67 aberto para a `main` | 24 e 25 (medição e montagem por ambiente; migration `20261210120000_medicao_e_montagem_por_ambiente` aplicada em 10/12 pela porta 5432) |
+| Na branch `feat/ponto-pelo-celular`, aguardando aprovação da migration | Etapa 5 (ponto pelo celular; código e testes prontos, migration `20261210130000_ponto_pelo_celular` ainda não aplicada) |
 | Ainda sem resposta | 6 e 8 (contrato) |
 | Decisão do responsável pelo projeto | Consultor ler só contratos da própria carteira; acesso da Camila; check "Workers Builds: mobieer-landing" falhando |
 
@@ -52,7 +53,7 @@ Problema: a seleção de ambientes fica bloqueada depois que o orçamento é env
 
 ## Etapa 3 — Itens 24 e 25: medição e montagem por ambiente
 
-Status em 10/12: implementado na `development` (visitas com ambientes próprios, cobertura da medição, ambientes da montagem com data prevista/prazo e atraso por ambiente, filtro na linha do tempo). A migration `20261210120000_medicao_e_montagem_por_ambiente` está pronta mas **não aplicada**; o código que usa as tabelas novas só sobe depois da aprovação e da migration pela porta 5432.
+Status em 10/12: implementado na `development` (visitas com ambientes próprios, cobertura da medição, ambientes da montagem com data prevista/prazo e atraso por ambiente, filtro na linha do tempo). A migration `20261210120000_medicao_e_montagem_por_ambiente` foi aplicada em 10/12 pela porta 5432 e o commit `91a405c` está no PR #67 (`development` → `main`).
 
 Hoje: a visita de medição (`MeasurementVisit`) tem uma data e pode cobrir vários ambientes; o cronograma de montagem já lista os ambientes do contrato (PR #63), mas a montagem na agenda não é ligada aos ambientes.
 
@@ -70,7 +71,9 @@ Hoje: a visita de medição (`MeasurementVisit`) tem uma data e pode cobrir vár
 - Destino decidido: requisição de insumos da obra, com tipo (chapa → INSUMO, borda → INSUMO/fita, acessórios → FERRAGEM/ACESSORIOS).
 - Usar o PDF de 30/11 como amostra de teste (sem dados do cliente no repositório: anonimizar).
 
-## Etapa 5 — Ponto dos funcionários pelo celular
+## Etapa 5 - Ponto dos funcionários pelo celular
+
+Status em 10/12: implementado na branch `feat/ponto-pelo-celular` — página "Meu ponto", permissão `hr.timeclock.self`, liberação individual na ficha do colaborador, origem `MOBILE`, hora do servidor, sequência automática entrada/intervalo/volta/saída, bloqueio de batida repetida por 2 minutos e localização opcional com consentimento explícito e aviso LGPD antes da primeira marcação. Backend com 838 testes passando, typecheck do backend e do frontend e build do frontend conferidos. A migration `20261210130000_ponto_pelo_celular` está pronta mas **não aplicada**; o código que usa as colunas novas só sobe depois da aprovação e da migration pela porta 5432.
 
 Hoje o ponto vem da importação do aparelho (`/hr/timeclock/import`) e de marcação manual do RH.
 

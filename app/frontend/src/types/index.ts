@@ -312,6 +312,7 @@ export type Employee = {
   status: EmployeeStatus;
   admittedAt: string;
   user: { id: string; name: string } | null;
+  selfTimeclockEnabled: boolean;
   openPeriod: { daysRemaining: number; concessionLimit: string } | null;
 };
 
