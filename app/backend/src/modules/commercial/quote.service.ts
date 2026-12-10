@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../../prisma";
 import { nextQuoteSequence } from "../templates/contract-number";
 import { brl } from "../templates/contract.service";
-import { normalizePricing, paymentText, type PaymentMethod, type PricingConfig, type QuoteCalc } from "./quote.rules";
+import { normalizePricing, paymentText, selectPdfItems, type PaymentMethod, type PricingConfig, type QuoteCalc } from "./quote.rules";
 import { quoteModelPdf } from "./quote.pdf";
 import { readStoredParts } from "./payment-parts.rules";
 import { splitCityFromAddress } from "../aftersales/warranty-manual.rules";
@@ -32,6 +32,7 @@ export const quoteInclude = {
 
 type QuoteRow = Prisma.CommercialQuoteGetPayload<{ include: typeof quoteInclude }>;
 const n = (d: Prisma.Decimal | number | null | undefined) => (d == null ? 0 : Number(d));
+const r2 = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 
 export function serializeQuote(q: QuoteRow) {
   const total = n(q.total);
@@ -187,7 +188,11 @@ export async function nextQuoteNumber(_organizationId: string) {
 
 
 /** PDF do orçamento para o cliente, no modelo da loja (quote.pdf.ts). */
-export async function quotePdf(q: ReturnType<typeof serializeQuote>, organizationId: string): Promise<Buffer> {
+export async function quotePdf(
+  q: ReturnType<typeof serializeQuote>,
+  organizationId: string,
+  itemIds?: string[]
+): Promise<{ buffer: Buffer; total: number; itemCount: number; partial: boolean }> {
   const [org, seller, pricing] = await Promise.all([
     prisma.organization.findUnique({ where: { id: organizationId }, include: { enterprise: true } }),
     prisma.user.findUnique({ where: { id: q.seller.id }, select: { name: true, signatureImage: true } }),
@@ -198,12 +203,31 @@ export async function quotePdf(q: ReturnType<typeof serializeQuote>, organizatio
   const street = [c.street, c.addressNumber, c.complement, c.condominium ? `Cond. ${c.condominium}` : null].filter(Boolean).join(", ");
   const legacy = splitCityFromAddress(c.address);
   const legacyCity = legacy.city ? { city: legacy.city.split(" / ")[0], uf: legacy.city.split(" / ")[1] } : null;
+
+  // filtro de impressão: só o PDF muda; orçamento, contrato e financeiro ficam como estão
+  const selection = selectPdfItems(q.items, { subtotal: q.subtotal, discount: q.discount, total: q.total }, itemIds);
+  const ratio = selection.partial && q.total > 0 ? selection.total / q.total : 1;
+  const downPayment = selection.partial ? Math.min(selection.total, r2(q.payment.downPayment * ratio)) : q.payment.downPayment;
+  const financed = Math.max(0, r2(selection.total - downPayment));
+  const parts = selection.partial && q.payment.parts?.length
+    ? (() => {
+        let used = 0;
+        return q.payment.parts!.map((p, i, all) => {
+          const amount = i === all.length - 1 ? r2(selection.total - used) : r2(p.amount * ratio);
+          used = r2(used + amount);
+          return { ...p, amount };
+        });
+      })()
+    : q.payment.parts;
   const payment = {
     ...q.payment,
-    financed: Math.max(0, q.total - q.payment.downPayment),
-    installmentValue: q.payment.installments > 0 ? Math.round(((q.total - q.payment.downPayment) / q.payment.installments) * 100) / 100 : 0,
+    downPayment,
+    financed,
+    installmentValue: q.payment.installments > 0 ? r2(financed / q.payment.installments) : 0,
+    parts,
   };
-  return quoteModelPdf({
+
+  const buffer = await quoteModelPdf({
     number: q.number,
     version: q.version,
     issuedAt: q.issuedAt,
@@ -227,14 +251,14 @@ export async function quotePdf(q: ReturnType<typeof serializeQuote>, organizatio
       phone: c.phone,
       email: c.email,
     },
-    // ambiente desmarcado fica guardado no orçamento, mas não sai no PDF do cliente
-    items: q.items.filter((i) => i.included !== false),
-    subtotal: q.subtotal,
-    discount: q.discount,
-    total: q.total,
+    items: selection.items,
+    subtotal: selection.subtotal,
+    discount: selection.discount,
+    total: selection.total,
     payment: q.paymentTerms?.trim() || paymentText(payment, brl),
     notes: q.notes,
     // o prazo combinado neste orçamento vale mais que o padrão da configuração
     config: { ...pricing.document, deliveryText: q.deliveryText?.trim() || pricing.document.deliveryText, deliveryDays: q.deliveryDays ?? pricing.document.deliveryDays },
   });
+  return { buffer, total: selection.total, itemCount: selection.items.length, partial: selection.partial };
 }

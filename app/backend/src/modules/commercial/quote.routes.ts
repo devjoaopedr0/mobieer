@@ -95,6 +95,11 @@ const calcSchema = z.object({
   }),
 });
 
+const pdfSelectionSchema = z.object({
+  // lista de itens que saem no PDF; vazio = todos os ambientes do orçamento
+  itemIds: z.array(z.string().trim().min(1)).max(200).optional().nullable(),
+});
+
 const quoteSchema = calcSchema.extend({
   clientId: z.string().min(1, "Escolha o cliente"),
   opportunityId: z.string().optional().nullable(),
@@ -671,9 +676,19 @@ router.post(
     const cur = await findQuote(req, req.params.id);
     assertReleased(cur);
     const s = serializeQuote(cur);
-    const buffer = await quotePdf(s, req.user!.organizationId);
+    const { itemIds } = pdfSelectionSchema.parse(req.body ?? {});
+    let pdf: Awaited<ReturnType<typeof quotePdf>>;
+    try {
+      pdf = await quotePdf(s, req.user!.organizationId, itemIds ?? undefined);
+    } catch (e) {
+      if (e instanceof QuoteRuleError) throw new BadRequestError(e.message);
+      throw e;
+    }
+    // PDF só com parte dos ambientes fica num documento à parte: não substitui o PDF
+    // completo do orçamento, que é o que vale para o valor aceito
+    const generatedFrom = pdf.partial ? `quote:${cur.id}:parcial` : `quote:${cur.id}`;
     const previous = await prisma.projectDocument.findFirst({
-      where: { organizationId: cur.organizationId, generatedFrom: `quote:${cur.id}` },
+      where: { organizationId: cur.organizationId, generatedFrom },
       orderBy: { version: "desc" },
       select: { id: true },
     });
@@ -682,16 +697,20 @@ router.post(
       clientId: cur.clientId,
       projectId: cur.projectId,
       type: "ORCAMENTO",
-      generatedFrom: `quote:${cur.id}`,
-      title: `Orçamento ${cur.number}${cur.version > 1 ? ` v${cur.version}` : ""}`,
-      fileName: `orcamento-${cur.number.toLowerCase()}${cur.version > 1 ? `-v${cur.version}` : ""}.pdf`,
-      buffer,
+      generatedFrom,
+      title: `Orçamento ${cur.number}${cur.version > 1 ? ` v${cur.version}` : ""}${pdf.partial ? " (ambientes escolhidos)" : ""}`,
+      fileName: `orcamento-${cur.number.toLowerCase()}${cur.version > 1 ? `-v${cur.version}` : ""}${pdf.partial ? "-parcial" : ""}.pdf`,
+      buffer: pdf.buffer,
       visibleToClient: false,
       uploadedById: req.user!.id,
       replacesId: previous?.id ?? null,
     });
-    await audit(req.user!.id, "QUOTE_PDF_GENERATED", cur.id, { documentId: doc.id });
-    return ok(res, { documentId: doc.id, downloadUrl: `/api/documents/${doc.id}/download`, total: brl(s.total) }, "PDF do orçamento gerado");
+    await audit(req.user!.id, "QUOTE_PDF_GENERATED", cur.id, { documentId: doc.id, itemIds: itemIds ?? null });
+    return ok(
+      res,
+      { documentId: doc.id, downloadUrl: `/api/documents/${doc.id}/download`, total: brl(pdf.total), items: pdf.itemCount },
+      `PDF do orçamento gerado com ${pdf.itemCount} ambiente${pdf.itemCount === 1 ? "" : "s"}`
+    );
   })
 );
 
