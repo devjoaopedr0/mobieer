@@ -98,6 +98,7 @@ const PERMISSIONS = [
   { code: "hr.vacations.manage", label: "Gerenciar solicitações de férias", module: "RH" },
   { code: "hr.vacations.approve", label: "Aprovar ou recusar férias", module: "RH" },
   { code: "hr.timeclock.manage", label: "Importar e ajustar ponto eletrônico", module: "RH" },
+  { code: "hr.timeclock.self", label: "Bater o próprio ponto pelo celular", module: "RH" },
   { code: "finance.read", label: "Ver financeiro (lançamentos e resumo)", module: "Financeiro" },
   { code: "finance.manage", label: "Lançar e gerenciar movimentos financeiros", module: "Financeiro" },
   { code: "finance.request", label: "Solicitar lançamento (débito/crédito) ao financeiro", module: "Financeiro" },
@@ -476,6 +477,9 @@ for (const def of ROLE_DEFS) {
 for (const def of ROLE_DEFS) {
   if (def.name !== "ADMIN" && !def.perms.includes("chat.use")) def.perms.push("chat.use");
   if ((def.name === "MANAGER" || def.name === "RH") && !def.perms.includes("chat.manage")) def.perms.push("chat.manage");
+  // o ponto pelo celular abre para todos os perfis internos; a liberação
+  // individual do colaborador é que autoriza a marcação
+  if (def.name !== "MONTADOR" && !def.perms.includes("hr.timeclock.self")) def.perms.push("hr.timeclock.self");
 }
 
 const USERS = [

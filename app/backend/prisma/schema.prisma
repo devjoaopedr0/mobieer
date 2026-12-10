@@ -2702,6 +2702,8 @@ model Employee {
   status         EmployeeStatus @default(ACTIVE)
   userId         String?        @unique
   user           User?          @relation("EmployeeUser", fields: [userId], references: [id], onDelete: SetNull)
+  /// liberação individual do ponto pelo celular (além da permissão do perfil)
+  selfTimeclockEnabled Boolean  @default(false)
 
   vacationPeriods  VacationPeriod[]
   vacationRequests VacationRequest[]
@@ -2734,6 +2736,7 @@ enum TimeEntryKind {
 enum TimeEntrySource {
   DEVICE_IMPORT
   MANUAL
+  MOBILE
 }
 
 model TimeClockDevice {
@@ -2773,6 +2776,11 @@ model TimeEntry {
   importId       String?
   import         TimeEntryImport? @relation(fields: [importId], references: [id], onDelete: SetNull)
   note           String?
+  /// localização opcional, só gravada com consentimento explícito na hora do ponto
+  latitude       Float?
+  longitude      Float?
+  accuracy       Int?
+  locationConsent Boolean         @default(false)
   createdById    String?
   createdAt      DateTime         @default(now())
 

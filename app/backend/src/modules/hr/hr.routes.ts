@@ -67,7 +67,7 @@ async function getEmployee(id: string, organizationId: string) {
 
 const employeeSummary = (e: {
   id: string; registration: string; fullName: string; document: string | null; role: string | null; sector: string | null;
-  status: string; admittedAt: Date; user: { id: string; name: string } | null;
+  status: string; admittedAt: Date; user: { id: string; name: string } | null; selfTimeclockEnabled: boolean;
   vacationPeriods: { daysEntitled: number; daysTaken: number; concessionLimit: Date; status: string }[];
 }) => {
   const open = e.vacationPeriods.find((p) => p.status !== "CONCLUDED");
@@ -82,6 +82,7 @@ const employeeSummary = (e: {
     status: e.status,
     admittedAt: e.admittedAt,
     user: e.user,
+    selfTimeclockEnabled: e.selfTimeclockEnabled,
     openPeriod: open
       ? { daysRemaining: open.daysEntitled - open.daysTaken, concessionLimit: open.concessionLimit }
       : null,

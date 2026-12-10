@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, UserCheck, UserX } from "lucide-react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,6 +29,7 @@ type EmployeeFull = {
   weeklyHours: number;
   status: EmployeeStatus;
   userId: string | null;
+  selfTimeclockEnabled: boolean;
 };
 
 const todayField = () => new Date().toLocaleDateString("en-CA");
@@ -122,6 +124,17 @@ export function EmployeeManagementDialog({ employeeId, users, canTimeclock = fal
     onError: (err) => toast.error(errorMessage(err, "Não foi possível salvar o número do relógio")),
   });
 
+  // libera ou bloqueia o ponto pelo celular para esta pessoa (permissão + ficha)
+  const selfAccess = useMutation({
+    mutationFn: (enabled: boolean) => apiPut<{ message?: string }>(`/hr/timeclock/employees/${employeeId}/self-access`, { enabled }),
+    onSuccess: (r) => {
+      toast.success(r.message ?? "Liberação atualizada");
+      void qc.invalidateQueries({ queryKey: ["hr", "employee", employeeId] });
+      void qc.invalidateQueries({ queryKey: ["hr", "employees"] });
+    },
+    onError: (err) => toast.error(errorMessage(err, "Não foi possível atualizar a liberação do ponto")),
+  });
+
   const hoursValid = Number.isInteger(Number(form.weeklyHours)) && Number(form.weeklyHours) >= 1 && Number(form.weeklyHours) <= 60;
   const canSave = form.fullName.trim().length >= 2 && Boolean(form.admittedAt) && hoursValid;
   const busy = save.isPending || changeStatus.isPending;
@@ -213,6 +226,38 @@ export function EmployeeManagementDialog({ employeeId, users, canTimeclock = fal
                 </div>
               )}
               <p className="text-xs text-muted-foreground">O número do relógio não é a matrícula do sistema. Cada número fica com um colaborador só; para passar um número a outra pessoa, desvincule aqui primeiro.</p>
+            </div>
+
+            {/* ---- Ponto pelo celular (liberação individual) ---- */}
+            <div className="space-y-2 rounded-md border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-medium">
+                  Ponto pelo celular:{" "}
+                  <Badge variant={e.selfTimeclockEnabled ? "success" : "muted"}>
+                    {e.selfTimeclockEnabled ? "liberado" : "bloqueado"}
+                  </Badge>
+                </p>
+                {canTimeclock && (
+                  <Button
+                    size="sm"
+                    variant={e.selfTimeclockEnabled ? "outline" : "default"}
+                    disabled={selfAccess.isPending}
+                    onClick={() => selfAccess.mutate(!e.selfTimeclockEnabled)}
+                  >
+                    {selfAccess.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                    {e.selfTimeclockEnabled ? "Bloquear ponto pelo celular" : "Liberar ponto pelo celular"}
+                  </Button>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Além da permissão do perfil, a pessoa precisa estar liberada aqui para bater o próprio ponto. A localização é
+                opcional e só é gravada com o consentimento dela na hora da batida.
+              </p>
+              {!e.userId && (
+                <p className="text-xs text-warning">
+                  Esta ficha não tem usuário do sistema vinculado. Sem isso, a pessoa não consegue entrar em “Meu ponto”.
+                </p>
+              )}
             </div>
 
             {/* ---- Situação: afastar, desligar (desativar) ou reativar ---- */}
