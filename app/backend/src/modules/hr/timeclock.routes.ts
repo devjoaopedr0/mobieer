@@ -5,8 +5,10 @@ import { requirePermission } from "../../middlewares/rbac";
 import { uploadDataFile } from "../../middlewares/upload";
 import { prisma } from "../../prisma";
 import { asyncHandler } from "../../utils/asyncHandler";
-import { BadRequestError, NotFoundError } from "../../utils/ApiError";
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "../../utils/ApiError";
 import { ok } from "../../utils/response";
+import { acceptLocation } from "../fieldwork/fieldwork.service";
+import { SELF_PUNCH_MIN_GAP_MINUTES, nextSelfPunchKind, selfPunchGap, selfTimeclockBlockReason } from "./self-timeclock.rules";
 import { DEFAULT_SCHEDULE, chosenWithOtherNumber, clockLinkConflicts, duplicatedClockChoices, normalizeClockNumber, parseSchedule, summarizeTeamMonth, buildMirror, parseWorkWeeks, clockDisplayName, computeHourBank, fortalezaDay, parsePunchTime, inferKinds, looksLikeSamePerson, matchClockPeople, monthsBetween, parseTimeClockFile } from "./timeclock.service";
 import { nextRegistration } from "./hr.service";
 import { holidaysForYear } from "./holidays.service";
@@ -123,6 +125,181 @@ router.get(
       };
     });
     return ok(res, { month, today, schedule, rows });
+  })
+);
+
+/** Janela de um dia da loja, com um dia de margem para o fuso de Fortaleza. */
+function selfDayWhere(employeeId: string, day: string) {
+  const [y, m, d] = day.split("-").map(Number);
+  return {
+    employeeId,
+    timestamp: { gte: new Date(Date.UTC(y, m - 1, d - 1)), lt: new Date(Date.UTC(y, m - 1, d + 1)) },
+  };
+}
+
+async function selfDayEntries(employeeId: string, day: string) {
+  const rows = await prisma.timeEntry.findMany({
+    where: selfDayWhere(employeeId, day),
+    orderBy: { timestamp: "asc" },
+  });
+  return rows.filter((e) => fortalezaDay(e.timestamp) === day);
+}
+
+const serializeSelfEntry = (e: {
+  id: string;
+  timestamp: Date;
+  kind: string;
+  source: string;
+  note: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  accuracy: number | null;
+  locationConsent: boolean;
+}) => ({
+  id: e.id,
+  timestamp: e.timestamp.toISOString(),
+  kind: e.kind,
+  source: e.source,
+  note: e.note,
+  location:
+    e.latitude != null && e.longitude != null
+      ? { lat: e.latitude, lng: e.longitude, accuracy: e.accuracy }
+      : null,
+  locationConsent: e.locationConsent,
+});
+
+const selfEmployeeSelect = {
+  id: true,
+  fullName: true,
+  registration: true,
+  status: true,
+  terminatedAt: true,
+  selfTimeclockEnabled: true,
+  weeklyHours: true,
+} as const;
+
+const selfPunchSchema = z.object({
+  consent: z.boolean().optional(),
+  lat: z.number().finite().nullable().optional(),
+  lng: z.number().finite().nullable().optional(),
+  accuracy: z.number().finite().nullable().optional(),
+});
+
+// GET /api/hr/timeclock/me -> situação do próprio ponto hoje
+router.get(
+  "/me",
+  requirePermission("hr.timeclock.self"),
+  asyncHandler(async (req, res) => {
+    const employee = await prisma.employee.findFirst({
+      where: { organizationId: req.user!.organizationId, userId: req.user!.id },
+      select: selfEmployeeSelect,
+    });
+    if (!employee) {
+      return ok(res, {
+        employee: null,
+        serverNow: new Date().toISOString(),
+        day: fortalezaDay(new Date()),
+        entries: [],
+        nextKind: "IN" as const,
+        canPunch: false,
+        blockReason: "Seu usuário não está vinculado a uma ficha de colaborador. Fale com o RH.",
+        retryAt: null,
+        minGapMinutes: SELF_PUNCH_MIN_GAP_MINUTES,
+      });
+    }
+    const now = new Date();
+    const day = fortalezaDay(now);
+    const entries = await selfDayEntries(employee.id, day);
+    const blockReason = selfTimeclockBlockReason(employee);
+    const gap = selfPunchGap(now, entries);
+    return ok(res, {
+      employee,
+      serverNow: now.toISOString(),
+      day,
+      entries: entries.map(serializeSelfEntry),
+      nextKind: nextSelfPunchKind(entries),
+      canPunch: !blockReason && gap.allowed,
+      blockReason: blockReason ?? (gap.allowed ? null : `Aguarde ${gap.waitMinutes} minuto(s) para bater outro ponto.`),
+      retryAt: gap.retryAt?.toISOString() ?? null,
+      minGapMinutes: SELF_PUNCH_MIN_GAP_MINUTES,
+    });
+  })
+);
+
+// POST /api/hr/timeclock/me/punch -> batida do próprio colaborador, com hora do servidor
+router.post(
+  "/me/punch",
+  requirePermission("hr.timeclock.self"),
+  asyncHandler(async (req, res) => {
+    const input = selfPunchSchema.parse(req.body);
+    const employee = await prisma.employee.findFirst({
+      where: { organizationId: req.user!.organizationId, userId: req.user!.id },
+      select: selfEmployeeSelect,
+    });
+    if (!employee) throw new NotFoundError("Seu usuário não está vinculado a uma ficha de colaborador. Fale com o RH.");
+    const blockReason = selfTimeclockBlockReason(employee);
+    if (blockReason) throw new ForbiddenError(blockReason);
+
+    const now = new Date();
+    const day = fortalezaDay(now);
+    const location = acceptLocation(input);
+    const result = await prisma.$transaction(async (tx) => {
+      const rows = await tx.timeEntry.findMany({
+        where: selfDayWhere(employee.id, day),
+        orderBy: { timestamp: "asc" },
+      });
+      const entries = rows.filter((e) => fortalezaDay(e.timestamp) === day);
+      const gap = selfPunchGap(now, entries);
+      if (!gap.allowed) {
+        throw new ConflictError(`Aguarde ${gap.waitMinutes} minuto(s) para bater outro ponto.`, {
+          retryAt: gap.retryAt?.toISOString() ?? null,
+          minGapMinutes: SELF_PUNCH_MIN_GAP_MINUTES,
+        });
+      }
+      const entry = await tx.timeEntry.create({
+        data: {
+          organizationId: req.user!.organizationId,
+          employeeId: employee.id,
+          timestamp: now,
+          kind: nextSelfPunchKind(entries),
+          source: "MOBILE",
+          note: null,
+          latitude: location.fix?.lat ?? null,
+          longitude: location.fix?.lng ?? null,
+          accuracy: location.fix?.accuracy ?? null,
+          locationConsent: location.consent,
+          createdById: req.user!.id,
+        },
+      });
+      return { entry, nextKind: nextSelfPunchKind([...entries, entry]) };
+    });
+    await prisma.auditLog.create({
+      data: {
+        userId: req.user!.id,
+        action: "TIMEENTRY_SELF",
+        entity: "TimeEntry",
+        entityId: result.entry.id,
+        details: {
+          employeeId: employee.id,
+          kind: result.entry.kind,
+          source: result.entry.source,
+          location: Boolean(result.entry.latitude != null && result.entry.longitude != null),
+          consent: result.entry.locationConsent,
+        },
+      },
+    });
+    return ok(
+      res,
+      {
+        entry: serializeSelfEntry(result.entry),
+        day,
+        nextKind: result.nextKind,
+        canPunch: false,
+        retryAt: new Date(now.getTime() + SELF_PUNCH_MIN_GAP_MINUTES * 60000).toISOString(),
+        minGapMinutes: SELF_PUNCH_MIN_GAP_MINUTES,
+      },
+      "Ponto registrado"
+    );
   })
 );
 
@@ -605,6 +782,36 @@ router.post(
         periodo: { de: periodFrom, ate: periodTo },
       },
       "Arquivo importado"
+    );
+  })
+);
+
+// PUT /api/hr/timeclock/employees/:id/self-access { enabled: true | false }
+// Liberação individual do ponto pelo celular (além da permissão do perfil).
+router.put(
+  "/employees/:id/self-access",
+  requirePermission("hr.timeclock.manage"),
+  asyncHandler(async (req, res) => {
+    const input = z.object({ enabled: z.boolean() }).parse(req.body);
+    const employee = await ensureEmployee(req.params.id, req.user!.organizationId);
+    const updated = await prisma.employee.update({
+      where: { id: employee.id },
+      data: { selfTimeclockEnabled: input.enabled },
+      select: { id: true, fullName: true, selfTimeclockEnabled: true, userId: true },
+    });
+    await prisma.auditLog.create({
+      data: {
+        userId: req.user!.id,
+        action: "TIMECLOCK_SELF_ACCESS_UPDATED",
+        entity: "Employee",
+        entityId: employee.id,
+        details: { enabled: input.enabled },
+      },
+    });
+    return ok(
+      res,
+      updated,
+      input.enabled ? "Ponto pelo celular liberado para este colaborador" : "Ponto pelo celular bloqueado para este colaborador"
     );
   })
 );

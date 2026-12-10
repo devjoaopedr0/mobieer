@@ -54,6 +54,7 @@ const ProductionWeekPlanPage = lazy(() => import("@/pages/production-week-plan")
 const FactoryBoardPage = lazy(() => import("@/pages/production-items").then((m) => ({ default: m.FactoryBoardPage })));
 const PieceRouteConfigPage = lazy(() => import("@/pages/piece-route-config").then((m) => ({ default: m.PieceRouteConfigPage })));
 const HrPage = lazy(() => import("@/pages/hr").then((m) => ({ default: m.HrPage })));
+const MyTimeClockPage = lazy(() => import("@/pages/meu-ponto").then((m) => ({ default: m.MyTimeClockPage })));
 const CommercialPage = lazy(() => import("@/pages/commercial").then((m) => ({ default: m.CommercialPage })));
 const ClientsCentralPage = lazy(() => import("@/pages/clients-central").then((m) => ({ default: m.ClientsCentralPage })));
 const ClientDetailPage = lazy(() => import("@/pages/client-detail").then((m) => ({ default: m.ClientDetailPage })));
@@ -161,6 +162,7 @@ export const router = createBrowserRouter([
           { path: "/modelos", element: <PermissionGate permission="documents.read"><TemplatesPage /></PermissionGate> },
           { path: "/alertas", element: <PermissionGate permission="stock.read"><AlertsPage /></PermissionGate> },
           { path: "/rh", element: <PermissionGate permission="hr.read"><HrPage /></PermissionGate> },
+          { path: "/meu-ponto", element: <PermissionGate permission="hr.timeclock.self"><MyTimeClockPage /></PermissionGate> },
           { path: "/comercial", element: <PermissionGate permission="commercial.read"><CommercialPage /></PermissionGate> },
           { path: "/clientes", element: <PermissionGate permission="commercial.read"><ClientsCentralPage /></PermissionGate> },
           { path: "/clientes/:id", element: <PermissionGate permission="commercial.read"><ClientDetailPage /></PermissionGate> },
