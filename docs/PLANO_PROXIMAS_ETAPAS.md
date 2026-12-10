@@ -1,23 +1,37 @@
 # Plano de implementação — próximas etapas
 
-Atualizado em 10/12/2026. Base: pedidos da Jéssica de 16/11 a 09/12 (lista de 25 itens) e o que já está no código.
+Atualizado em 10/12/2026, com as respostas do responsável pelo projeto. Base: pedidos da Jéssica de 16/11 a 09/12 (lista de 25 itens) e o que já está no código.
 
 ## Onde estamos
 
 | Situação | Itens |
 |---|---|
 | Na `main` | 1, 2, 4, 7, 10, 13, 18, 20; ponto por dia da semana; RT em "Acertar comissões"; cronograma de montagem com ambientes do contrato; relatório anual de contratos; pendências da montagem e diário de obra (PR #65) |
-| Na `development`, PR #66 aberto, **falta o merge na `main`** | 14 (gasto por obra), 15 (custo do dia), 17 (boletos a emitir), dívida sem acordo → acordo, montadores no custo fixo, 19 (metalon e vidro na requisição), 22 e 23 (pedido de peças na área do montador, com comprimento, largura, espessura e módulo opcional) |
+| Na `main` desde 10/12 (PR #66, merge `4cdfb7f`) | 14 (gasto por obra), 15 (custo do dia), 17 (boletos a emitir), dívida sem acordo → acordo, montadores no custo fixo, 19 (metalon e vidro na requisição), 22 e 23 (pedido de peças na área do montador, com comprimento, largura, espessura e módulo opcional) |
 | Pronto, falta testar com dados reais | 12 (RT no orçamento), 16 (parcelas do contrato no financeiro) |
-| Depende de resposta da Jéssica | 5, 6, 8, 9, 11 |
-| A fazer | 3, 21, 24, 25, ponto pelo celular |
+| Decididos em 10/12 (ver "Decisões"), a fazer | 3, 5, 9, 11, 21, 24, 25, ponto pelo celular |
+| Ainda sem resposta | 6 e 8 (contrato) |
 | Decisão do responsável pelo projeto | Consultor ler só contratos da própria carteira; acesso da Camila; check "Workers Builds: mobieer-landing" falhando |
+
+## Decisões (respondidas em 10/12/2026)
+
+| Item | Pergunta | Decisão |
+|---|---|---|
+| 5 | Número de contrato cancelado ou excluído pode ir para outro contrato? | **Não reusar.** O número fica com o cancelado e o próximo segue a sequência |
+| 9 | Trocar o vendedor muda a comissão? | **Muda tudo:** nome no contrato, responsável pela venda e quem recebe a comissão |
+| 11 | Margem de erro e mão de obra | **% sobre o custo de cada ambiente**, aumentando o preço. O custo do ambiente passa a ser lançado sem a mão de obra, para não cobrar duas vezes |
+| 3 | O que a escolha de ambientes muda depois do envio? | **Só o PDF**, a qualquer momento, sem nova versão e sem mudar o valor salvo |
+| 21 | Lista de compras em PDF vira o quê? | **Requisição de insumos** da obra, com os tipos preenchidos |
+| Ponto | Guardar localização? | **Sim, com aviso** ao funcionário. Sem foto |
+| 25 | Como agendar montagem por ambiente? | **Vários ambientes por montagem**, cada ambiente com data prevista e prazo especial próprio |
+
+Ainda em aberto: itens 6 ("corrigir isto do contrato", 26/11) e 8 (quais observações não saíram e em qual contrato); Consultor ver só a própria carteira; acesso da Camila; check da landing.
 
 Regras de trabalho: tudo vai primeiro para `development`; `main` só quando pedido. Migration só com aprovação, aplicada pela porta 5432, e o código que usa as colunas novas só sobe depois dela. O `.env` local aponta para o banco de produção: testar telas com a API falsa (porta 3333), nunca com login real.
 
 ## Etapa 1 — Publicar e conferir (curto)
 
-1. Merge do PR #66 na `main` quando autorizado e com os checks da Vercel verdes.
+1. ~~Merge do PR #66 na `main`~~ feito em 10/12.
 2. Conferir em produção, com usuário do financeiro:
    - Ponto de equilíbrio: soma dos fixos + montadores; custo por dia útil e corrido.
    - Financeiro → Por obra: obras com despesas ligadas. Se aparecer vazio, os lançamentos não têm a obra ligada (orientar o financeiro).
@@ -33,14 +47,14 @@ Problema: a seleção de ambientes fica bloqueada depois que o orçamento é env
 - Backend: aceitar a lista de ambientes como parâmetro do PDF (`?rooms=`) ou guardar a última escolha no orçamento (campo novo → migration).
 - Frontend (`quotes.tsx`): checkboxes "Sair no PDF" liberados após o envio; totais do PDF recalculados só com os marcados, com aviso de que o orçamento salvo não muda.
 - Teste: regra de totais com ambientes filtrados.
-- Antes: confirmar com a Jéssica (pergunta 7) se ela quer mudar a seleção depois do envio só para o PDF ou também para o valor.
+- Decidido: só o PDF muda; o valor salvo do orçamento fica como está.
 
 ## Etapa 3 — Itens 24 e 25: medição e montagem por ambiente
 
 Hoje: a visita de medição (`MeasurementVisit`) tem uma data e pode cobrir vários ambientes; o cronograma de montagem já lista os ambientes do contrato (PR #63), mas a montagem na agenda não é ligada aos ambientes.
 
 - 24 (medição): permitir agendar visitas separadas por ambiente, mostrando na obra quais ambientes já foram medidos e quais faltam. Provavelmente só tela, usando visitas separadas; verificar se a ligação visita × ambiente já existe antes de criar coluna.
-- 25 (montagem): ligar a montagem agendada aos ambientes, com data prevista e prazo especial por ambiente.
+- 25 (montagem): cada montagem agendada escolhe vários ambientes; cada ambiente tem data prevista e prazo especial próprio (decidido).
   - Migration: tabela de ligação (montagem × ambiente, com data prevista e prazo) ou campos no item do cronograma.
   - Agenda → Montagens: filtro e cor por ambiente; atraso por ambiente.
   - Área do montador: tarefas do dia já trazem o ambiente; aproveitar.
@@ -50,7 +64,7 @@ Hoje: a visita de medição (`MeasurementVisit`) tem uma data e pode cobrir vár
 
 - Ler o PDF (chapas, bordas, acessórios) no backend e montar uma prévia em tabela.
 - Como as colunas saem desalinhadas na extração, a prévia é obrigatória: alguém confere e corrige antes de salvar.
-- Destino depende da pergunta 5 (requisição, lista de compras ou as duas). Sugestão: gerar requisição de insumos com tipo (chapa → INSUMO, borda → INSUMO/fita, acessórios → FERRAGEM/ACESSORIOS).
+- Destino decidido: requisição de insumos da obra, com tipo (chapa → INSUMO, borda → INSUMO/fita, acessórios → FERRAGEM/ACESSORIOS).
 - Usar o PDF de 30/11 como amostra de teste (sem dados do cliente no repositório: anonimizar).
 
 ## Etapa 5 — Ponto dos funcionários pelo celular
@@ -58,26 +72,23 @@ Hoje: a visita de medição (`MeasurementVisit`) tem uma data e pode cobrir vár
 Hoje o ponto vem da importação do aparelho (`/hr/timeclock/import`) e de marcação manual do RH.
 
 - Botão "Bater ponto" para o próprio funcionário (entrada, intervalo, volta, saída), com hora do servidor.
-- Registrar localização (com consentimento) e, opcional, foto; marcar a origem "celular" para separar do aparelho.
+- Registrar a localização com aviso ao funcionário (decidido; sem foto); marcar a origem "celular" para separar do aparelho.
 - Regras: impedir marcação duplicada em poucos minutos; o tipo segue a ordem do dia, como na importação.
 - Permissão própria (ex.: `hr.timeclock.self`) e liberação por funcionário.
-- Migration provável: origem e localização na marcação. Confirmar com o responsável se pode guardar localização (LGPD).
+- Migration: origem e localização na marcação. Texto do aviso de localização na tela antes da primeira marcação (LGPD).
 
-## Etapa 6 — Depois das respostas da Jéssica
+## Etapa 6 — Contrato e orçamento (decididos)
 
-| Item | Pergunta pendente | O que fazer depois |
-|---|---|---|
-| 5 | Número de contrato cancelado fica reservado ou pode ser reusado? Sugestão: não reusar | Ajustar a geração do número |
-| 6 | O que era "corrigir isto do contrato" (26/11)? | — |
-| 8 | Quais observações não saíram, em qual contrato? | Reproduzir e corrigir |
-| 9 | Trocar o vendedor também muda responsável e comissão? | Campo de vendedor no contrato/orçamento |
-| 11 | Margem de erro e mão de obra: % ou R$, por ambiente ou total, entra no preço? | Nova aba no orçamento, sem cobrar a mão de obra duas vezes |
+- **5 — Numeração:** nunca reusar número. A geração passa a olhar o maior número já emitido, incluindo cancelados e excluídos (guardar o número em uso no registro de auditoria ao excluir). Teste: sequência com cancelado no meio.
+- **9 — Trocar vendedor:** ação "Trocar vendedor" no orçamento aceito/contrato (permissão de gestão comercial). Muda o responsável do orçamento, o nome impresso no contrato e refaz as comissões em aberto para o novo vendedor; comissão já paga fica como está e gera aviso. Registro em auditoria.
+- **11 — Margem de erro e mão de obra:** dois percentuais por ambiente (com padrão da loja nas configurações) aplicados sobre o custo antes do markup. Aviso na tela de que o custo deve vir sem mão de obra. Mostrar no resultado da venda quanto é margem de erro e quanto é mão de obra. Teste: cálculo do preço com os dois percentuais.
+- **6 e 8:** aguardando resposta (o que corrigir em 26/11; quais observações e em qual contrato).
 
 ## Ordem sugerida
 
 1. Etapa 1 (publicar e conferir).
-2. Mandar à Jéssica as perguntas das etapas 2 e 6 de uma vez.
+2. Pedir à Jéssica os detalhes dos itens 6 e 8.
 3. Etapa 3 (montagem e medição por ambiente) — maior impacto na operação.
 4. Etapa 5 (ponto pelo celular).
 5. Etapa 4 (lista de compras), depois da resposta sobre o destino.
-6. Etapa 2 e itens da etapa 6, conforme as respostas chegarem.
+6. Etapa 6 (numeração, trocar vendedor, margem e mão de obra) e etapa 2 (PDF por ambiente).
