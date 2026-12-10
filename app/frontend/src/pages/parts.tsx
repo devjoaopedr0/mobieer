@@ -348,7 +348,7 @@ function NovaSolicitacao({
                       <Input type="number" min={1} value={it.quantity} onChange={(e) => alterar(i, "quantity", Number(e.target.value))} />
                     </Campo>
                     {(["width", "height", "depth", "thickness"] as const).map((campo) => (
-                      <Campo key={campo} label={`${{ width: "Largura", height: "Altura", depth: "Profundidade", thickness: "Espessura" }[campo]} (mm)`}>
+                      <Campo key={campo} label={`${{ width: "Largura", height: "Comprimento", depth: "Profundidade", thickness: "Espessura" }[campo]} (mm)`}>
                         <Input
                           type="number"
                           min={0}
@@ -497,7 +497,7 @@ function Detalhe({
                           {it.quantity}× {it.name} {it.code && <span className="font-normal text-muted-foreground">({it.code})</span>}
                         </p>
                         <p className="mt-1 text-xs text-muted-foreground">
-                          L {mm(it.width)} · A {mm(it.height)} · P {mm(it.depth)} · E {mm(it.thickness)}
+                          C {mm(it.height)} · L {mm(it.width)} · P {mm(it.depth)} · E {mm(it.thickness)}
                         </p>
                         {(it.material || it.color || it.finish) && (
                           <p className="text-xs text-muted-foreground">
