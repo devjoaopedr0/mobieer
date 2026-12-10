@@ -11,6 +11,7 @@ import { csvFileName, toCsv, type CsvColumn } from "../../utils/csv";
 import taxRoutes from "./tax.routes";
 import extrasRoutes from "./extras.routes";
 import documentsRoutes from "./documents.routes";
+import costsRoutes from "./costs.routes";
 import { OLD_DEBT_CATEGORY } from "./open-balances.rules";
 import { DRE_LINE_KEYS, DRE_LINE_LABEL, buildDre } from "./dre.service";
 import { assistancesSummary } from "../assistance/assistance-items.rules";
@@ -20,6 +21,7 @@ router.use(authenticate);
 router.use("/tax", taxRoutes);
 router.use("/documents", documentsRoutes);
 router.use("/", extrasRoutes);
+router.use("/", costsRoutes);
 
 const txSchema = z.object({
   type: z.enum(["RECEITA", "DESPESA"]),

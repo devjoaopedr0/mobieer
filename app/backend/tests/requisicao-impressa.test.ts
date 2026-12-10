@@ -10,12 +10,12 @@ const peca = { quantity: 1, description: "PEÇA ACABAMENTO", material: "MDF BRAN
 
 test("peça impressa com comprimento, largura e altura (espessura da chapa) com rótulo", () => {
   // length = comprimento, width = largura, thickness = altura; a cor vai na coluna COR
-  assert.equal(pieceText(peca), "PEÇA ACABAMENTO · C 2119 × L 181 × A 6 mm");
+  assert.equal(pieceText(peca), "PEÇA ACABAMENTO · C 2119 × L 181 × E 6 mm");
   assert.equal(pieceText({ ...peca, material: null, thickness: null, width: null }), "PEÇA ACABAMENTO · C 2119 mm");
-  assert.equal(pieceSize({ length: 397, width: 111.08, thickness: 15.5 }), "C 397 × L 111,08 × A 15,5 mm");
+  assert.equal(pieceSize({ length: 397, width: 111.08, thickness: 15.5 }), "C 397 × L 111,08 × E 15,5 mm");
   // código da etiqueta vai na frente, sem repetir
-  assert.equal(pieceText({ ...peca, pieceCode: "PRA8604A", description: "PRATELEIRA" }), "PRA8604A PRATELEIRA · C 2119 × L 181 × A 6 mm");
-  assert.equal(pieceText({ ...peca, pieceCode: "PRA8604A", description: "PRA8604A PRATELEIRA" }), "PRA8604A PRATELEIRA · C 2119 × L 181 × A 6 mm");
+  assert.equal(pieceText({ ...peca, pieceCode: "PRA8604A", description: "PRATELEIRA" }), "PRA8604A PRATELEIRA · C 2119 × L 181 × E 6 mm");
+  assert.equal(pieceText({ ...peca, pieceCode: "PRA8604A", description: "PRA8604A PRATELEIRA" }), "PRA8604A PRATELEIRA · C 2119 × L 181 × E 6 mm");
 });
 
 test("observação impressa separada do motivo, com módulo, plano de corte e falta", () => {

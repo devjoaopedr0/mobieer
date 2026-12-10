@@ -10,7 +10,7 @@
  *          SOLICITADO POR · PRODUZIDO POR
  * Insumos: AMBIENTE | TIPO | QTD | DESCRIÇÃO | PENDENTE | MOTIVO | OBSERVAÇÃO
  *          SOLICITADO POR · ENTREGUE
- * Medidas da peça: C (comprimento) × L (largura) × A (altura = espessura da chapa).
+ * Medidas da peça: C (comprimento) × L (largura) × E (espessura).
  * Requisição com muitas linhas ocupa o espaço que precisar.
  */
 import PDFDocument from "pdfkit";
@@ -71,9 +71,9 @@ const rowsFor = (r: RequisitionPrint, perPage: PerPage) => (perPage === "auto" ?
 const brDate = (d: Date | null) => (d ? d.toLocaleDateString("pt-BR", { timeZone: "America/Fortaleza" }) : "");
 const n = (v: number | null) => (v == null ? "" : String(Number(v)).replace(".", ","));
 
-/** "C 2119 × L 181 × A 6 mm": comprimento, largura e altura (espessura da chapa); só o que tiver */
+/** "C 2119 × L 181 × E 6 mm": comprimento, largura e espessura; só o que tiver */
 export function pieceSize(i: Pick<Item, "length" | "width" | "thickness">): string {
-  const parts = [i.length != null ? `C ${n(i.length)}` : "", i.width != null ? `L ${n(i.width)}` : "", i.thickness != null ? `A ${n(i.thickness)}` : ""].filter(Boolean);
+  const parts = [i.length != null ? `C ${n(i.length)}` : "", i.width != null ? `L ${n(i.width)}` : "", i.thickness != null ? `E ${n(i.thickness)}` : ""].filter(Boolean);
   return parts.length ? `${parts.join(" × ")} mm` : "";
 }
 

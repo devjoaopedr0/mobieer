@@ -190,7 +190,7 @@ export function validateItem(item: PartItemInput, indice = 0) {
   if (item.quantity > 9999) throw new ValidationError(`${onde}: quantidade acima do razoável (${item.quantity})`);
   for (const [campo, valor] of [
     ["largura", item.width],
-    ["altura", item.height],
+    ["comprimento", item.height],
     ["profundidade", item.depth],
     ["espessura", item.thickness],
   ] as const) {

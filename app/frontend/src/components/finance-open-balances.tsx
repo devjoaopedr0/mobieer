@@ -39,6 +39,7 @@ export function FinanceOpenBalances({ canManage, canPay }: { canManage: boolean;
   const [paying, setPaying] = useState<Item | null>(null);
   const [debt, setDebt] = useState<DebtForm | null>(null);
   const [commission, setCommission] = useState<CommissionForm | null>(null);
+  const [agreement, setAgreement] = useState<{ item: Item; installments: string; firstDue: string } | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ["finance"] });
 
   const create = useMutation({
@@ -56,6 +57,13 @@ export function FinanceOpenBalances({ canManage, canPay }: { canManage: boolean;
       apiPost<{ message?: string }>("/finance/old-commissions", { payee: f.payee, reference: f.reference, total: parseMoney(f.total), installments: Number(f.installments) || 1, firstDue: f.firstDue }),
     onSuccess: (r) => { toast.success(r.message ?? "Comissão lançada"); setCommission(null); refresh(); },
     onError: (e) => toast.error(errorMessage(e, "Não foi possível lançar a comissão")),
+  });
+
+  const makeAgreement = useMutation({
+    mutationFn: (a: { item: Item; installments: string; firstDue: string }) =>
+      apiPost<{ message?: string }>(`/finance/old-debts/${a.item.id}/agreement`, { installments: Number(a.installments) || 1, firstDue: a.firstDue }),
+    onSuccess: (r) => { toast.success(r.message ?? "Acordo feito"); setAgreement(null); refresh(); },
+    onError: (e) => toast.error(errorMessage(e, "Não foi possível fazer o acordo")),
   });
 
   if (q.isLoading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>;
@@ -91,6 +99,7 @@ export function FinanceOpenBalances({ canManage, canPay }: { canManage: boolean;
         detail={(i) => [i.debt?.kind, i.debt?.agreement == null ? null : i.debt.agreement ? "com acordo" : "sem acordo", i.debt?.text].filter(Boolean).join(" · ")}
         canPay={canPay}
         onPay={setPaying}
+        rowAction={(i) => (canManage && i.debt?.agreement !== true ? <Button size="sm" variant="ghost" onClick={() => setAgreement({ item: i, installments: "1", firstDue: today() })}>Fazer acordo</Button> : null)}
         action={canManage && <Button size="sm" onClick={() => setDebt({ kind: "FORNECEDOR", agreement: true, creditor: "", description: "", total: "", installments: "1", firstDue: today(), originDate: "" })}><Plus className="mr-1 h-4 w-4" />Cadastrar dívida</Button>}
       />
       {!!d.settledDebts?.length && (
@@ -108,6 +117,26 @@ export function FinanceOpenBalances({ canManage, canPay }: { canManage: boolean;
       />
 
       <PayDialog tx={paying} onClose={() => setPaying(null)} onDone={refresh} />
+
+      <Dialog open={agreement !== null} onOpenChange={(o) => !o && setAgreement(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Fazer acordo</DialogTitle>
+            <DialogDescription>{agreement ? `${agreement.item.description?.split(" — ")[0] ?? "Dívida"}: ${formatCurrency(agreement.item.open)} em aberto. O que já foi pago fica registrado; o restante vira parcelas mensais.` : ""}</DialogDescription>
+          </DialogHeader>
+          {agreement && (
+            <div className="grid gap-3 text-sm sm:grid-cols-2">
+              <div className="space-y-1"><Label className="text-xs">Parcelas</Label><Input type="number" min={1} max={240} value={agreement.installments} onChange={(e) => setAgreement({ ...agreement, installments: e.target.value })} /></div>
+              <div className="space-y-1"><Label className="text-xs">Vencimento da 1ª parcela</Label><Input type="date" value={agreement.firstDue} onChange={(e) => setAgreement({ ...agreement, firstDue: e.target.value })} /></div>
+              <p className="text-xs text-muted-foreground sm:col-span-2">{`${Math.max(1, Number(agreement.installments) || 1)}x de cerca de ${formatCurrency(agreement.item.open / Math.max(1, Number(agreement.installments) || 1))}.`}</p>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAgreement(null)}>Cancelar</Button>
+            <Button disabled={!agreement || !agreement.firstDue || makeAgreement.isPending} onClick={() => agreement && makeAgreement.mutate(agreement)}>{makeAgreement.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Fazer acordo</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={commission !== null} onOpenChange={(o) => !o && setCommission(null)}>
         <DialogContent className="max-w-lg">
@@ -187,8 +216,10 @@ function Kpi({ label, value, hint, warn }: { label: string; value: number; hint:
   );
 }
 
-function Section({ title, hint, groups, empty, detail, canPay, onPay, action }: {
+function Section({ title, hint, groups, empty, detail, canPay, onPay, action, rowAction }: {
   title: string; hint: string; groups: Group[]; empty: string; detail: (i: Item) => string; canPay: boolean; onPay: (i: Item) => void; action?: React.ReactNode;
+  /** botão a mais em cada linha (ex.: fazer acordo da dívida) */
+  rowAction?: (i: Item) => React.ReactNode;
 }) {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   return (
@@ -235,7 +266,7 @@ function Section({ title, hint, groups, empty, detail, canPay, onPay, action }: 
                           {formatCurrency(i.open)}
                           {i.paidAmount > 0 && <span className="block text-xs text-muted-foreground">de {formatCurrency(i.amount)}</span>}
                         </TableCell>
-                        {canPay && <TableCell className="text-right"><Button size="sm" variant="outline" onClick={() => onPay(i)}>Pagar</Button></TableCell>}
+                        {canPay && <TableCell className="text-right"><span className="flex justify-end gap-1">{rowAction?.(i)}<Button size="sm" variant="outline" onClick={() => onPay(i)}>Pagar</Button></span></TableCell>}
                       </TableRow>
                     ))}
                   </TableBody>

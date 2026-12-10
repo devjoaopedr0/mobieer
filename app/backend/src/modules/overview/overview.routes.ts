@@ -15,6 +15,9 @@ import { prisma } from "../../prisma";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { ok } from "../../utils/response";
 import { simplesInfo } from "../finance/tax.service";
+import { crewCost } from "../finance/costs.routes";
+import { costPerDay } from "../finance/costs.rules";
+import { holidaysForYear } from "../hr/holidays.service";
 import { fortalezaMonthStart, fortalezaToday } from "../store/store.service";
 import { breakEven, cashflowAhead, contractTotals, dailyAccumulated, dueSummary, type DueRow, type SignedContract } from "./overview.rules";
 
@@ -143,22 +146,25 @@ type Cfg = { fixedCost: number; profitGoal: number; taxPct: number };
  * Impostos: o % digitado vale; sem ele (vazio ou 0), entra a alíquota efetiva
  * do Simples pelo RBT12 (aba Impostos), que acompanha o faturamento sozinha.
  */
-export async function loadCfg(orgId: string): Promise<Cfg & { suggestedFixedCost: number; saved: boolean; taxSource: "MANUAL" | "SIMPLES" | null; simplesTaxPct: number | null }> {
-  const [row, fixed, simples] = await Promise.all([
+export async function loadCfg(orgId: string): Promise<Cfg & { suggestedFixedCost: number; saved: boolean; taxSource: "MANUAL" | "SIMPLES" | null; simplesTaxPct: number | null; breakdown: { fixos: number; autonomos: number; contratados: number; crewPeople: number } }> {
+  const [row, fixed, simples, crew] = await Promise.all([
     prisma.setting.findUnique({ where: { key: cfgKey(orgId) } }),
     // sugestão: as despesas fixas cadastradas em Financeiro → Fixos
     prisma.financeRecurring.aggregate({ where: { organizationId: orgId, active: true, type: "DESPESA" }, _sum: { amount: true } }),
     simplesInfo(orgId),
+    // equipe de montagem: autônomos pela média das diárias, contratados pelo salário
+    crewCost(orgId),
   ]);
-  const suggestedFixedCost = num(fixed._sum.amount);
+  const breakdown = { fixos: num(fixed._sum.amount), autonomos: crew.autonomos, contratados: crew.contratados, crewPeople: crew.people };
+  const suggestedFixedCost = Math.round((breakdown.fixos + crew.total) * 100) / 100;
   const simplesTaxPct = simples?.efetiva ?? null;
   const tax = (manual: number) =>
     manual > 0 ? { taxPct: manual, taxSource: "MANUAL" as const } : { taxPct: simplesTaxPct ?? 0, taxSource: simplesTaxPct !== null ? ("SIMPLES" as const) : null };
   try {
     const v = JSON.parse(row?.value ?? "") as Partial<Cfg>;
-    return { fixedCost: num(v.fixedCost), profitGoal: num(v.profitGoal), ...tax(num(v.taxPct)), suggestedFixedCost, saved: true, simplesTaxPct };
+    return { fixedCost: num(v.fixedCost), profitGoal: num(v.profitGoal), ...tax(num(v.taxPct)), suggestedFixedCost, saved: true, simplesTaxPct, breakdown };
   } catch {
-    return { fixedCost: suggestedFixedCost, profitGoal: 0, ...tax(0), suggestedFixedCost, saved: false, simplesTaxPct };
+    return { fixedCost: suggestedFixedCost, profitGoal: 0, ...tax(0), suggestedFixedCost, saved: false, simplesTaxPct, breakdown };
   }
 }
 
@@ -204,6 +210,8 @@ router.get(
       totals,
       analysis: { ...breakEven(totals, input, marginPct, ticket), marginPct, marginSource },
       daily: dailyAccumulated(contracts, q.year, q.month),
+      // quanto custa cada dia de empresa aberta (feriado sem ponto facultativo não conta como dia útil)
+      costPerDay: costPerDay(input.fixedCost, q.year, q.month, new Set((await holidaysForYear(orgId, q.year)).filter((h) => !h.optional).map((h) => h.date))),
       contracts: contracts.sort((a, b) => a.day.localeCompare(b.day)).map((c) => ({ id: c.id, number: c.number, client: c.client, day: c.day, total: c.total, net: c.netRevenue })),
     });
   })

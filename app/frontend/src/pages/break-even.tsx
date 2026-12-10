@@ -17,7 +17,8 @@ import { errorMessage, formatCurrency } from "@/lib/utils";
 type Data = {
   year: number;
   month: number;
-  config: { fixedCost: number; profitGoal: number; taxPct: number; suggestedFixedCost: number; saved: boolean; taxSource: "MANUAL" | "SIMPLES" | null; simplesTaxPct: number | null };
+  config: { fixedCost: number; profitGoal: number; taxPct: number; suggestedFixedCost: number; saved: boolean; taxSource: "MANUAL" | "SIMPLES" | null; simplesTaxPct: number | null; breakdown?: { fixos: number; autonomos: number; contratados: number; crewPeople: number } };
+  costPerDay?: { businessDays: number; calendarDays: number; perBusinessDay: number; perCalendarDay: number };
   input: { fixedCost: number; profitGoal: number; taxPct: number };
   totals: { count: number; totalSold: number; financing: number; net: number; cost: number; commissions: number; freightOther: number; taxes: number; margin: number; marginPct: number | null; score: number | null; avgTicket: number | null; avgMargin: number | null };
   analysis: {
@@ -184,12 +185,36 @@ export function BreakEvenPage() {
         {d && (
           <p className="px-6 pb-4 text-xs text-muted-foreground">
             {simulate ? "Simulação: mude os valores e saia do campo para recalcular. Nada é salvo." : "Mude os valores e saia do campo para salvar."}
-            {!d.config.saved && d.config.suggestedFixedCost > 0 ? ` Custos fixos sugeridos pelas despesas de Financeiro → Fixos (${formatCurrency(d.config.suggestedFixedCost)}).` : ""}
+            {!d.config.saved && d.config.suggestedFixedCost > 0 ? ` Custos fixos sugeridos: despesas de Financeiro → Fixos mais a equipe de montagem (${formatCurrency(d.config.suggestedFixedCost)}).` : ""}
             {d.config.taxSource === "SIMPLES" ? ` Impostos: alíquota efetiva do Simples Nacional (${pct(d.config.simplesTaxPct)}), pelo faturamento dos últimos 12 meses — ajuste o faturamento em Financeiro → Impostos.` : ""}
             {d.config.taxSource === "MANUAL" && d.config.simplesTaxPct !== null ? " Impostos digitados à mão: apague o campo (ou use 0) para voltar ao automático do Simples." : ""}
           </p>
         )}
+        {d?.config.breakdown && (
+          <div className="mx-6 mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-muted/50 px-3 py-2 text-xs">
+            <span className="font-medium">Custo fixo sugerido:</span>
+            <span>Fixos cadastrados {formatCurrency(d.config.breakdown.fixos)}</span>
+            <span title="Média das diárias dos montadores autônomos nas últimas 8 semanas, vezes as semanas do mês">+ Montadores autônomos {formatCurrency(d.config.breakdown.autonomos)}{d.config.breakdown.crewPeople ? ` (${d.config.breakdown.crewPeople} pessoas)` : ""}</span>
+            <span title="Salário mensal dos montadores contratados">+ Montadores contratados {formatCurrency(d.config.breakdown.contratados)}</span>
+            <span className="font-medium">= {formatCurrency(d.config.suggestedFixedCost)}</span>
+            {form && parse(form.fixed) !== d.config.suggestedFixedCost && (simulate || can("finance.manage")) && (
+              <Button size="sm" variant="outline" className="h-7" onClick={() => { const next = { ...form, fixed: show(d.config.suggestedFixedCost) }; setForm(next); }}>Usar esta soma</Button>
+            )}
+            <span className="text-muted-foreground">Se os montadores já estão nos fixos cadastrados, não some de novo.</span>
+          </div>
+        )}
       </Card>
+
+      {d?.costPerDay && d.input.fixedCost > 0 && (
+        <Card>
+          <CardContent className="flex flex-wrap items-center gap-x-8 gap-y-2 p-5 text-sm">
+            <p className="font-semibold">Quanto custa cada dia de empresa aberta</p>
+            <p><span className="text-2xl font-semibold tabular-nums">{formatCurrency(d.costPerDay.perBusinessDay)}</span> <span className="text-xs text-muted-foreground">por dia útil ({d.costPerDay.businessDays} no mês, sem feriados)</span></p>
+            <p><span className="text-lg font-semibold tabular-nums">{formatCurrency(d.costPerDay.perCalendarDay)}</span> <span className="text-xs text-muted-foreground">por dia corrido ({d.costPerDay.calendarDays} dias)</span></p>
+            <p className="text-xs text-muted-foreground">Custos fixos do mês ({formatCurrency(d.input.fixedCost)}) divididos pelos dias.</p>
+          </CardContent>
+        </Card>
+      )}
 
       {q.isLoading || !d || !t || !a ? (
         <div className="h-48 animate-pulse rounded-xl bg-muted" />

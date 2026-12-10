@@ -17,14 +17,16 @@ export const SUPPLY_TYPES = [
   { value: "PERFIL", label: "Perfil" },
   { value: "PUXADOR", label: "Puxador" },
   { value: "ACESSORIOS", label: "Acessórios" },
+  { value: "METALON", label: "Metalon" },
+  { value: "VIDRO", label: "Vidro / espelho" },
   { value: "OUTRO", label: "Outro" },
 ];
 export const SUPPLY_TYPE_LABEL: Record<string, string> = Object.fromEntries(SUPPLY_TYPES.map((t) => [t.value, t.label]));
 
 const mm = (v: number | null | undefined) => (v == null ? "" : String(v).replace(".", ","));
-/** "C 2119 × L 181 × A 6 mm": comprimento, largura e altura (espessura da chapa) */
+/** "C 2119 × L 181 × E 6 mm": comprimento, largura e espessura */
 export function pieceSize(i: { length: number | null; width: number | null; thickness: number | null }) {
-  const parts = [i.length != null ? `C ${mm(i.length)}` : "", i.width != null ? `L ${mm(i.width)}` : "", i.thickness != null ? `A ${mm(i.thickness)}` : ""].filter(Boolean);
+  const parts = [i.length != null ? `C ${mm(i.length)}` : "", i.width != null ? `L ${mm(i.width)}` : "", i.thickness != null ? `E ${mm(i.thickness)}` : ""].filter(Boolean);
   return parts.length ? `${parts.join(" × ")} mm` : "";
 }
 
@@ -121,7 +123,7 @@ const SUGGESTION_FIELDS: { key: keyof RequisitionLabelSuggestion; label: string 
   { key: "description", label: "Descrição" },
   { key: "length", label: "Comprimento (mm)" },
   { key: "width", label: "Largura (mm)" },
-  { key: "thickness", label: "Altura (mm), espessura da chapa" },
+  { key: "thickness", label: "Espessura (mm)" },
   { key: "material", label: "Cor / material" },
   { key: "edgeFinish", label: "Fita" },
   { key: "moduleRef", label: "Módulo" },

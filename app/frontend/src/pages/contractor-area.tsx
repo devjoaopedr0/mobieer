@@ -17,6 +17,7 @@ import { apiGet, apiPost } from "@/services/api";
 import { errorMessage } from "@/lib/errors";
 import { MyContractorDocuments } from "@/components/contractor-documents";
 import { MyTools } from "@/components/contractor-tools";
+import { ContractorPartRequests } from "@/components/contractor-part-requests";
 
 export type InstallationTask = {
   id: string;
@@ -144,6 +145,7 @@ export function ContractorAreaPage() {
           <TabsTrigger value="hoje" className="flex-1">Hoje</TabsTrigger>
           <TabsTrigger value="produtividade" className="flex-1">Produtividade</TabsTrigger>
           <TabsTrigger value="horas" className="flex-1">Horas</TabsTrigger>
+          <TabsTrigger value="pecas" className="flex-1">Peças</TabsTrigger>
           <TabsTrigger value="ferramentas" className="flex-1">Ferramentas</TabsTrigger>
           <TabsTrigger value="documentos" className="flex-1">Documentos</TabsTrigger>
         </TabsList>
@@ -223,6 +225,17 @@ export function ContractorAreaPage() {
 
         <TabsContent value="ferramentas" className="space-y-4 pt-4">
           <MyTools onOpenDocuments={() => setTab("documentos")} />
+        </TabsContent>
+
+        <TabsContent value="pecas" className="space-y-4 pt-4">
+          <ContractorPartRequests
+            projects={h.projects}
+            rooms={h.tasks.reduce<Record<string, string[]>>((m, t) => {
+              const r = t.roomLabel || t.roomTypeLabel;
+              if (r && !(m[t.project.id] ??= []).includes(r)) m[t.project.id].push(r);
+              return m;
+            }, {})}
+          />
         </TabsContent>
 
         <TabsContent value="documentos" className="space-y-4 pt-4">

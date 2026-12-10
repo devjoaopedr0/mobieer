@@ -25,7 +25,7 @@ import { apiDownload, apiGet, apiPatch, apiPost, apiUpload } from "@/services/ap
 import type { Paginated, Product, Requisition, RequisitionLabelSuggestion, RequisitionPriority, RequisitionProjectOption, RequisitionStatus, Unit } from "@/types";
 
 type Indicators = { open: number; inReview: number; waitingMaterial: number; released: number; inCutting: number; inspection: number; completed: number; overdue: number };
-// length = comprimento, width = largura, thickness = altura (espessura da chapa)
+// length = comprimento, width = largura, thickness = espessura
 type PieceForm = { room: string; supplyType: string; description: string; material: string; product: Pick<Product, "id" | "name" | "code" | "unit"> | null; thickness: string; length: string; width: string; quantity: string; unit: Unit; edgeFinish: string; note: string; observation: string; pieceCode: string; moduleRef: string; cutPlanRef: string; labelPhotoId: string | null };
 type AttachmentForm = { name: string; url: string; mimeType?: string; size?: number };
 const emptyPiece = (): PieceForm => ({ room: "", supplyType: "INSUMO", description: "", material: "", product: null, thickness: "", length: "", width: "", quantity: "1", unit: "UNIT", edgeFinish: "", note: "", observation: "", pieceCode: "", moduleRef: "", cutPlanRef: "", labelPhotoId: null });
@@ -161,6 +161,11 @@ export function RequisitionsPage() {
         <div><Label>Quantidade *</Label><Input type="number" min="1" step="1" value={piece.quantity} onChange={(e) => patchPiece(index, { quantity: e.target.value })} /></div>
         <div><Label>Unidade</Label><Select value={piece.unit} onValueChange={(value) => patchPiece(index, { unit: value as Unit })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{units.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select></div>
         <div className="md:col-span-3"><Label>Descrição *</Label><Input value={piece.description} onChange={(e) => patchPiece(index, { description: e.target.value })} placeholder="Fita branca 65, cola, dobradiça…" /></div>
+        {(piece.supplyType === "METALON" || piece.supplyType === "VIDRO") && <>
+          <div><Label>Comprimento (mm)</Label><Input type="number" min="0" step="any" value={piece.length} onChange={(e) => patchPiece(index, { length: e.target.value })} /></div>
+          <div><Label>Largura (mm)</Label><Input type="number" min="0" step="any" value={piece.width} onChange={(e) => patchPiece(index, { width: e.target.value })} /></div>
+          <div><Label>Espessura (mm)</Label><Input type="number" min="0" step="any" value={piece.thickness} onChange={(e) => patchPiece(index, { thickness: e.target.value })} /></div>
+        </>}
         <div className="md:col-span-3"><Label>Produto do estoque (opcional)</Label><div className="flex gap-1"><Button type="button" variant="outline" className="w-full justify-start overflow-hidden" onClick={() => setPickerIndex(index)}>{piece.product ? `${piece.product.name} (${piece.product.code})` : "Associar produto"}</Button>{piece.product && <Button type="button" size="icon" variant="ghost" aria-label="Tirar produto" onClick={() => patchPiece(index, { product: null })}><Trash2 className="h-4 w-4" /></Button>}</div></div>
         <div className="md:col-span-3"><Label>Motivo</Label><Input value={piece.note} onChange={(e) => patchPiece(index, { note: e.target.value })} placeholder="Peça foi menor, complemento, faltou…" /></div>
         <div className="md:col-span-3"><Label>Observação</Label><Input value={piece.observation} onChange={(e) => patchPiece(index, { observation: e.target.value })} placeholder="Detalhe da abreviação: CORREDIÇA 45 LIGHT…" /></div>
@@ -172,7 +177,7 @@ export function RequisitionsPage() {
         <div className="md:col-span-3"><Label>Código da peça</Label><Input value={piece.pieceCode} onChange={(e) => patchPiece(index, { pieceCode: e.target.value })} placeholder="PRA8604A" /></div>
         <div><Label>Comprimento (mm)</Label><Input type="number" min="0" step="any" value={piece.length} onChange={(e) => patchPiece(index, { length: e.target.value })} /></div>
         <div><Label>Largura (mm)</Label><Input type="number" min="0" step="any" value={piece.width} onChange={(e) => patchPiece(index, { width: e.target.value })} /></div>
-        <div><Label title="Altura da peça = espessura da chapa">Altura (mm), espessura da chapa</Label><Input type="number" min="0" step="any" value={piece.thickness} onChange={(e) => patchPiece(index, { thickness: e.target.value })} /></div>
+        <div><Label title="Espessura da chapa">Espessura (mm)</Label><Input type="number" min="0" step="any" value={piece.thickness} onChange={(e) => patchPiece(index, { thickness: e.target.value })} /></div>
         <div><Label>Módulo</Label><Input value={piece.moduleRef} onChange={(e) => patchPiece(index, { moduleRef: e.target.value })} placeholder="8421" /></div>
         <div className="md:col-span-2"><Label>Plano de corte</Label><Input value={piece.cutPlanRef} onChange={(e) => patchPiece(index, { cutPlanRef: e.target.value })} placeholder="Chapa 2 / posição 20.C" /></div>
         <div className="md:col-span-2"><Label>Fita</Label><Input value={piece.edgeFinish} onChange={(e) => patchPiece(index, { edgeFinish: e.target.value })} placeholder="4 lados, 1 lado maior…" /></div>
