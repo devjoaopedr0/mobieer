@@ -53,6 +53,15 @@ type VisitRow = {
   updatedAt: Date;
   technician?: { id: string; name: string } | null;
   project?: { id: string; code: string; name: string; managerId: string | null; client?: { name: string } | null } | null;
+  visitRooms?: {
+    id: string;
+    roomId: string | null;
+    name: string;
+    scheduledAt: Date | null;
+    dueAt: Date | null;
+    doneAt: Date | null;
+    notes: string | null;
+  }[] | null;
 };
 
 export function serializeVisit(v: VisitRow) {
@@ -79,12 +88,23 @@ export function serializeVisit(v: VisitRow) {
     project: v.project
       ? { id: v.project.id, code: v.project.code, name: v.project.name, clientName: v.project.client?.name ?? null }
       : undefined,
+    // ambientes previstos nesta visita (cada um com a própria data/prazo)
+    rooms: (v.visitRooms ?? []).map((r) => ({
+      id: r.id,
+      roomId: r.roomId,
+      name: r.name,
+      scheduledAt: r.scheduledAt,
+      dueAt: r.dueAt,
+      doneAt: r.doneAt,
+      notes: r.notes,
+    })),
   };
 }
 
 export const visitInclude = {
   technician: { select: { id: true, name: true } },
   project: { select: { id: true, code: true, name: true, managerId: true, clientId: true, client: { select: { name: true } } } },
+  visitRooms: { orderBy: { position: "asc" as const } },
 } as const;
 
 /**

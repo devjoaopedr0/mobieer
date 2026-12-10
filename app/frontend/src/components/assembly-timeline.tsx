@@ -14,14 +14,22 @@ type TimelineEvent = {
   type: { id: string; name: string; color: string }; typeId: string;
 };
 type AssemblyState = "IN_PROGRESS" | "LATE" | "SCHEDULED" | "COMPLETED" | "CANCELLED";
+type RoomState = "PENDENTE" | "HOJE" | "ATRASADO" | "CONCLUIDO";
+type BoardRoom = {
+  id: string; roomId: string | null; name: string; scheduledFor: string | null; dueAt: string | null; doneAt: string | null;
+  notes: string | null; state: RoomState; stateLabel: string;
+};
 type BoardEvent = {
   id: string; title: string; status: string; state: AssemblyState; stateLabel: string; startAt: string; endAt: string; completedAt: string | null;
   durationMinutes: number; durationLabel: string; clientName: string | null; project: { id: string | null; code: string; name: string | null } | null;
   responsible: { id: string; name: string }; team: string | null; crew: { id: string; name: string }[]; conflicts: { id: string; title: string; startAt: string }[];
+  rooms: BoardRoom[];
 };
 type Board = { events: BoardEvent[]; kpis: { inProgress: number; scheduled: number; completedInPeriod: number; late: number; conflicts: number } };
 const STATE_TONE: Record<AssemblyState, BoardTone> = { IN_PROGRESS: "primary", LATE: "danger", SCHEDULED: "info", COMPLETED: "success", CANCELLED: "muted" };
 const STATE_RING: Record<AssemblyState, string> = { IN_PROGRESS: "ring-2 ring-blue-600", LATE: "ring-2 ring-red-600", SCHEDULED: "", COMPLETED: "opacity-60", CANCELLED: "opacity-40" };
+
+const roomKey = (r: { roomId?: string | null; name: string }) => (r.roomId ? `id:${r.roomId}` : `name:${r.name.trim().toLowerCase()}`);
 
 type Order = { id: string; stage: string; estimatedDeliveryAt: string | null; project?: { id: string; code: string; name: string; clientName: string | null } };
 
@@ -53,6 +61,7 @@ export function AssemblyTimeline({ typeIds, onOpen }: { typeIds: string[]; onOpe
   const [cursor, setCursor] = useState(() => { const d = startOfDay(new Date()); d.setDate(1); return d; });
   const [months, setMonths] = useState(3);
   const [teams, setTeams] = useState<number | null>(() => readTeams());
+  const [roomId, setRoomId] = useState("ALL");
   const from = useMemo(() => addDays(cursor, -cursor.getDay()), [cursor]);
   const to = useMemo(() => { const d = new Date(cursor); d.setMonth(d.getMonth() + months); return d; }, [cursor, months]);
   const days = Math.round((to.getTime() - from.getTime()) / DAY);
@@ -68,23 +77,38 @@ export function AssemblyTimeline({ typeIds, onOpen }: { typeIds: string[]; onOpe
     queryFn: () => apiGet<{ data: Board }>("/agenda/assembly-board", { from: from.toISOString(), to: to.toISOString() }),
   });
   const boardById = useMemo(() => new Map((board.data?.data.events ?? []).map((e) => [e.id, e])), [board.data]);
+  const roomOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const e of board.data?.data.events ?? []) for (const r of e.rooms ?? []) map.set(roomKey(r), r.name);
+    return [...map.entries()].map(([key, label]) => ({ key, label })).sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
+  }, [board.data]);
+  // com um ambiente escolhido, só aparecem as montagens que o incluem
+  const visibleIds = useMemo(() => {
+    if (roomId === "ALL") return null;
+    const set = new Set<string>();
+    for (const e of board.data?.data.events ?? []) if (e.rooms.some((r) => roomKey(r) === roomId)) set.add(e.id);
+    return set;
+  }, [board.data, roomId]);
   const contractors = useQuery({ queryKey: ["contractors", "timeline"], queryFn: () => apiGet<{ data: { active: boolean; engagement?: string }[] }>("/contractors"), retry: false });
   const defaultTeams = Math.max(1, (contractors.data?.data ?? []).filter((c) => c.active).length);
   const capacity = teams ?? defaultTeams;
   useEffect(() => { try { if (teams) localStorage.setItem(TEAMS_KEY, String(teams)); } catch { /* sem armazenamento: vale só nesta tela */ } }, [teams]);
 
   const rows = useMemo(
-    () => (events.data?.data ?? []).filter((e) => typeIds.includes(e.typeId) && e.status !== "CANCELLED").sort((a, b) => a.startAt.localeCompare(b.startAt)),
-    [events.data, typeIds]
+    () => (events.data?.data ?? [])
+      .filter((e) => typeIds.includes(e.typeId) && e.status !== "CANCELLED" && (!visibleIds || visibleIds.has(e.id)))
+      .sort((a, b) => a.startAt.localeCompare(b.startAt)),
+    [events.data, typeIds, visibleIds]
   );
   // pedido na fábrica, com previsão de entrega, e sem montagem marcada para o projeto
   const forecasts = useMemo(() => {
+    if (roomId !== "ALL") return [];
     const scheduled = new Set(rows.filter((r) => isAssembly(r.type.name) && r.projectId).map((r) => r.projectId));
     return (orders.data?.data ?? [])
       .filter((o) => o.estimatedDeliveryAt && o.stage !== "DELIVERED" && o.project && !scheduled.has(o.project.id))
       .map((o) => ({ id: o.id, label: `${o.project!.code} — ${o.project!.clientName ?? o.project!.name}`, start: startOfDay(new Date(o.estimatedDeliveryAt!)) }))
       .filter((f) => f.start < to && addDays(f.start, FORECAST_DAYS) > from);
-  }, [orders.data, rows, from, to]);
+  }, [orders.data, rows, from, to, roomId]);
 
   // montagens acontecendo em cada dia (marcadas e previstas)
   const load = useMemo(() => {
@@ -166,10 +190,12 @@ export function AssemblyTimeline({ typeIds, onOpen }: { typeIds: string[]; onOpe
     tone: STATE_TONE[e.state],
     alerts: [
       ...(e.state === "LATE" ? [`Passou do término previsto (${whenText(e.endAt)}) sem ser concluída`] : []),
+      ...e.rooms.filter((r) => r.state === "ATRASADO").map((r) => `Ambiente ${r.name} passou do prazo (${whenText(r.dueAt ?? r.scheduledFor)})`),
       ...e.conflicts.map((c) => `Conflito de agenda com "${c.title}" (${whenText(c.startAt)})`),
     ],
   });
-  const all = board.data?.data.events ?? [];
+  const all = (board.data?.data.events ?? []).filter((e) => roomId === "ALL" || e.rooms.some((r) => roomKey(r) === roomId));
+  const lateRooms = all.reduce((n, e) => n + e.rooms.filter((r) => r.state === "ATRASADO").length, 0);
   const groups: BoardGroup[] = [
     { key: "IN_PROGRESS", label: "Em andamento", tone: "primary", rows: all.filter((e) => e.state === "IN_PROGRESS").map(toRow), empty: "Nenhuma montagem acontecendo agora." },
     { key: "LATE", label: "Atrasadas", tone: "danger", rows: all.filter((e) => e.state === "LATE").map(toRow), empty: "Nenhuma montagem atrasada." },
@@ -188,6 +214,12 @@ export function AssemblyTimeline({ typeIds, onOpen }: { typeIds: string[]; onOpe
           <select className="h-9 rounded-md border bg-background px-2" value={months} onChange={(e) => setMonths(Number(e.target.value))}>
             {[1, 2, 3, 6].map((m) => <option key={m} value={m}>{m === 1 ? "1 mês" : `${m} meses`}</option>)}
           </select>
+          {roomOptions.length > 0 && (
+            <select className="h-9 max-w-52 rounded-md border bg-background px-2" value={roomId} onChange={(e) => setRoomId(e.target.value)} aria-label="Filtrar por ambiente">
+              <option value="ALL">Todos os ambientes</option>
+              {roomOptions.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+            </select>
+          )}
           <label className="ml-auto flex items-center gap-2">Equipes de montagem
             <Input type="number" min={1} max={50} className="h-9 w-20" value={capacity} onChange={(e) => setTeams(Math.max(1, Number(e.target.value) || 1))} />
           </label>
@@ -200,6 +232,7 @@ export function AssemblyTimeline({ typeIds, onOpen }: { typeIds: string[]; onOpe
             { title: "Agendadas no período", value: k?.scheduled ?? 0, icon: CalendarClock },
             { title: "Concluídas no período", value: k?.completedInPeriod ?? 0, icon: CheckCircle2 },
             { title: "Atrasadas", value: k?.late ?? 0, icon: AlertTriangle },
+            { title: "Ambientes atrasados", value: lateRooms, icon: AlertTriangle },
             { title: "Conflitos de agenda", value: k?.conflicts ?? 0, icon: Users },
           ]}
           groups={groups}
@@ -244,13 +277,14 @@ export function AssemblyTimeline({ typeIds, onOpen }: { typeIds: string[]; onOpe
                   <button type="button" className="sticky left-0 z-10 w-[220px] shrink-0 truncate border-r bg-background p-2 text-left hover:underline" title={e.title} onClick={() => onOpen(e.id)}>
                     <span className="font-medium">{e.title}</span>
                     <span className="block truncate text-muted-foreground">{e.type.name}{e.clientName ? ` · ${e.clientName}` : ""}</span>
-                    {b && <span className={cn("mt-0.5 inline-block rounded px-1.5 text-[10px] font-medium", b.state === "LATE" ? "bg-red-500/15 text-red-700" : b.state === "IN_PROGRESS" ? "bg-blue-500/15 text-blue-700" : "bg-muted text-muted-foreground")}>{b.stateLabel}{b.conflicts.length ? " · conflito" : ""}</span>}
+                    {b && b.rooms.length > 0 && <span className="block truncate text-[10px] text-muted-foreground" title={b.rooms.map((r) => `${r.name} (${r.stateLabel})`).join(", ")}>{b.rooms.map((r) => `${r.state === "ATRASADO" ? "! " : ""}${r.name}`).join(" · ")}</span>}
+                    {b && <span className={cn("mt-0.5 inline-block rounded px-1.5 text-[10px] font-medium", b.state === "LATE" ? "bg-red-500/15 text-red-700" : b.state === "IN_PROGRESS" ? "bg-blue-500/15 text-blue-700" : "bg-muted text-muted-foreground")}>{b.stateLabel}{b.rooms.some((r) => r.state === "ATRASADO") ? " · ambiente atrasado" : ""}{b.conflicts.length ? " · conflito" : ""}</span>}
                   </button>
                   <div className="relative" style={{ width, height: 44 }}>
                     <div
                       className={cn("absolute top-2 flex h-7 cursor-grab items-center overflow-hidden rounded px-2 text-white shadow-sm active:cursor-grabbing", b ? STATE_RING[b.state] : e.status === "COMPLETED" && "opacity-60", b?.conflicts.length ? "outline outline-2 outline-offset-1 outline-amber-500" : "")}
                       style={{ left: a * PX + 1, width: len * PX - 2, background: e.type.color || "#C8551F", touchAction: "none" }}
-                      title={`${e.title}: ${whenText(e.startAt)} até ${whenText(e.endAt)}${b ? ` · ${b.durationLabel} · ${b.stateLabel}` : ""}${b?.conflicts.length ? ` · conflito com ${b.conflicts.map((c) => c.title).join(", ")}` : ""}`}
+                      title={`${e.title}: ${whenText(e.startAt)} até ${whenText(e.endAt)}${b ? ` · ${b.durationLabel} · ${b.stateLabel}` : ""}${b?.rooms.length ? ` · ambientes: ${b.rooms.map((r) => `${r.name} (${r.stateLabel})`).join(", ")}` : ""}${b?.conflicts.length ? ` · conflito com ${b.conflicts.map((c) => c.title).join(", ")}` : ""}`}
                       onPointerDown={(ev) => onDown(ev, e, "move")}
                     >
                       <span className="truncate">{b ? `${new Date(e.startAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${b.durationLabel}` : `${len} ${len > 1 ? "dias" : "dia"}`}</span>

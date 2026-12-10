@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import type { AuthUser } from "../../types/express";
 import { prisma } from "../../prisma";
 import { ASSEMBLY_STATE_LABEL, assemblyKpis, assemblyState, durationLabel, durationMinutes, scheduleConflicts } from "./assembly-board.rules";
+import { ASSEMBLY_ROOM_LABEL, assemblyRoomState } from "./assembly-room.rules";
 
 /**
  * Andamento das montagens no período: cada montagem com cliente, projeto,
@@ -10,7 +11,7 @@ import { ASSEMBLY_STATE_LABEL, assemblyKpis, assemblyState, durationLabel, durat
  * terminado antes do período — continua pendente até alguém concluir.
  * Quem não tem agenda.read.all vê só as próprias (como na agenda).
  */
-export async function assemblyBoard(q: { from: Date; to: Date; my?: string }, actor: AuthUser) {
+export async function assemblyBoard(q: { from: Date; to: Date; my?: string; roomId?: string }, actor: AuthUser) {
   const now = new Date();
   const own = !actor.permissions.includes("agenda.read.all") || q.my === "true";
   const where: Prisma.AgendaEventWhereInput = {
@@ -18,6 +19,7 @@ export async function assemblyBoard(q: { from: Date; to: Date; my?: string }, ac
     OR: [{ type: { name: { contains: "montag", mode: "insensitive" } } }, { type: { name: { contains: "instala", mode: "insensitive" } } }],
     AND: [
       { OR: [{ startAt: { lt: q.to }, endAt: { gt: q.from } }, { endAt: { lt: now }, status: { notIn: ["COMPLETED", "CANCELLED"] } }] },
+      ...(q.roomId ? [{ rooms: { some: { roomId: q.roomId } } }] : []),
       ...(own ? [{ OR: [{ responsibleId: actor.id }, { createdById: actor.id }, { participants: { some: { userId: actor.id } } }] }] : []),
     ],
   };
@@ -28,6 +30,7 @@ export async function assemblyBoard(q: { from: Date; to: Date; my?: string }, ac
       responsible: { select: { id: true, name: true } },
       participants: { select: { userId: true, user: { select: { id: true, name: true } } } },
       project: { select: { id: true, code: true, name: true } },
+      rooms: { orderBy: { position: "asc" }, include: { room: { select: { id: true, name: true } } } },
     },
     orderBy: { startAt: "asc" },
   });
@@ -55,6 +58,20 @@ export async function assemblyBoard(q: { from: Date; to: Date; my?: string }, ac
       team: e.team,
       crew: e.participants.map((p) => p.user),
       location: e.location,
+      rooms: e.rooms.map((r) => {
+        const state = assemblyRoomState(r, now);
+        return {
+          id: r.id,
+          roomId: r.roomId,
+          name: r.room?.name ?? r.name,
+          scheduledFor: r.scheduledFor,
+          dueAt: r.dueAt,
+          doneAt: r.doneAt,
+          notes: r.notes,
+          state,
+          stateLabel: ASSEMBLY_ROOM_LABEL[state],
+        };
+      }),
       conflicts: (conflicts.get(e.id) ?? []).map((id) => ({ id, title: byId.get(id)?.title ?? "", startAt: byId.get(id)?.startAt })),
     };
   });

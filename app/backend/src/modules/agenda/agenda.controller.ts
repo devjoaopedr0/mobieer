@@ -12,6 +12,7 @@ export const update = asyncHandler(async (req: Request, res: Response) => ok(res
 export const move = asyncHandler(async (req: Request, res: Response) => { const data = moveInput.parse(req.body); return ok(res, await service.move(req.params.id, data.startAt, data.endAt, data.forceConflict, req.user!), "Compromisso reagendado"); });
 export const changeStatus = asyncHandler(async (req: Request, res: Response) => ok(res, await service.changeStatus(req.params.id, statusInput.parse(req.body).status, req.user!), "Status atualizado"));
 export const types = asyncHandler(async (req: Request, res: Response) => ok(res, await service.types(req.user!.organizationId)));
+export const projectRooms = asyncHandler(async (req: Request, res: Response) => ok(res, await service.projectRooms(req.params.projectId, req.user!)));
 export const createType = asyncHandler(async (req: Request, res: Response) => ok(res, await service.createType(typeInput.parse(req.body), req.user!), "Tipo criado"));
 export const assemblyBoard = asyncHandler(async (req: Request, res: Response) => { const q = agendaQuery.parse(req.query); return ok(res, await board(q, req.user!)); });
 export const metrics = asyncHandler(async (req: Request, res: Response) => ok(res, await service.metrics(req.user!)));
