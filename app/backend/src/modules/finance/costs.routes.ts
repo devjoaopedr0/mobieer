@@ -125,7 +125,9 @@ router.post(
   })
 );
 
-/** Aviso diário ao financeiro: boletos a emitir (uma vez por parcela). */
+const BOLETO_TITLE = "Boleto a emitir";
+
+/** Aviso diário ao financeiro: boletos a emitir (uma vez por parcela; o título marca o aviso já dado). */
 export async function runBoletoReminders() {
   const orgs = await prisma.organization.findMany({ select: { id: true } });
   let avisos = 0;
@@ -135,15 +137,15 @@ export async function runBoletoReminders() {
     const people = await prisma.user.findMany({ where: { organizationId: o.id, status: "ACTIVE", ...whereHasPermission(["finance.manage"]) }, select: { id: true } });
     if (!people.length) continue;
     for (const r of rows) {
-      const already = await prisma.notification.findFirst({ where: { entity: "FinanceTransaction", entityId: r.id, message: { contains: "#EMITIR_BOLETO" } }, select: { id: true } });
+      const already = await prisma.notification.findFirst({ where: { entity: "FinanceTransaction", entityId: r.id, title: BOLETO_TITLE }, select: { id: true } });
       if (already) continue;
       const saldo = (num(r.amount) - num(r.paidAmount)).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
       await prisma.notification.createMany({
         data: people.map((p) => ({
           userId: p.id,
           type: NotificationType.FINANCE_DUE,
-          title: "Boleto a emitir",
-          message: `${r.client?.name ?? r.description ?? "Parcela"} · ${saldo} · vence ${r.dueDay.split("-").reverse().join("/")} #EMITIR_BOLETO`,
+          title: BOLETO_TITLE,
+          message: `${r.client?.name ?? r.description ?? "Parcela"} · ${saldo} · vence ${r.dueDay.split("-").reverse().join("/")}`,
           entity: "FinanceTransaction",
           entityId: r.id,
           link: "/financeiro",
@@ -178,25 +180,31 @@ router.post(
     const text = debt.text.replace(/\s*— parcela \d+\/\d+$/, "") || null;
     const base = debtDescription(creditor, kind, true, text);
     const group = a.plan.length > 1 ? randomUUID() : null;
+    const total = a.plan.length;
+    const installment = (p: (typeof a.plan)[number]) => ({
+      amount: new Prisma.Decimal(p.amount.toFixed(2)),
+      dueDate: new Date(`${p.dueDay}T00:00:00Z`),
+      description: total > 1 ? `${base} — parcela ${p.number}/${total}` : base,
+      status: "PENDENTE" as const,
+      installmentGroup: group,
+      installmentNumber: total > 1 ? p.number : null,
+      installmentTotal: total > 1 ? total : null,
+    });
+    // Com pagamento: o lançamento antigo fica com o que foi pago (PAGO) e o acordo vira parcelas novas.
+    // Sem pagamento: o próprio lançamento vira a 1ª parcela, para não perder anexos e histórico.
+    const rest = a.keepPaid ? a.plan : a.plan.slice(1);
     await prisma.$transaction([
-      // o que já foi pago fica registrado como pago; sem pagamento, a dívida sem acordo sai
       a.keepPaid
         ? prisma.financeTransaction.update({ where: { id: t.id }, data: { amount: new Prisma.Decimal(a.keepPaid.toFixed(2)), status: "PAGO" } })
-        : prisma.financeTransaction.delete({ where: { id: t.id } }),
+        : prisma.financeTransaction.update({ where: { id: t.id }, data: installment(a.plan[0]) }),
       prisma.financeTransaction.createMany({
-        data: a.plan.map((p) => ({
+        data: rest.map((p) => ({
           organizationId: t.organizationId,
           type: "DESPESA" as const,
           category: OLD_DEBT_CATEGORY,
-          amount: new Prisma.Decimal(p.amount.toFixed(2)),
+          ...installment(p),
           date: t.date,
-          dueDate: new Date(`${p.dueDay}T00:00:00Z`),
-          description: a.plan.length > 1 ? `${base} — parcela ${p.number}/${a.plan.length}` : base,
-          status: "PENDENTE" as const,
           method: t.method,
-          installmentGroup: group,
-          installmentNumber: a.plan.length > 1 ? p.number : null,
-          installmentTotal: a.plan.length > 1 ? a.plan.length : null,
           supplierId: t.supplierId,
           createdById: req.user!.id,
         })),
