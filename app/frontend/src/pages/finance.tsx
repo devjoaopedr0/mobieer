@@ -9,6 +9,8 @@ import { FinanceDocuments } from "@/components/finance-documents";
 import { PayDialog } from "@/components/pay-dialog";
 import { CARD_CATEGORIES, CardInvoiceReader } from "@/components/card-invoice-reader";
 import { FinanceOpenBalances } from "@/components/finance-open-balances";
+import { FinanceProjectCosts } from "@/components/finance-project-costs";
+import { FinanceBoletos } from "@/components/finance-boletos";
 import { FinanceRequestsPanel, RecurringTab } from "@/components/finance-recurring";
 import { KpiCard } from "@/components/kpi-card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -368,6 +370,7 @@ export function FinancePage() {
           <TabsTrigger value="documentos">Documentos</TabsTrigger>
           <TabsTrigger value="lancamentos">Lançamentos ({rows.length})</TabsTrigger>
           <TabsTrigger value="abertos">Comissões e dívidas</TabsTrigger>
+          <TabsTrigger value="obras">Por obra</TabsTrigger>
           <TabsTrigger value="fixos">Fixos</TabsTrigger>
           <TabsTrigger value="solicitacoes">Solicitações</TabsTrigger>
           <TabsTrigger value="cartoes">Cartões ({cards.data?.data.length ?? 0})</TabsTrigger>
@@ -382,6 +385,11 @@ export function FinancePage() {
           <FinanceOpenBalances canManage={canManage} canPay={canManage || can("finance.documents.pay")} />
         </TabsContent>
 
+        {/* ---- Gasto por obra ---- */}
+        <TabsContent value="obras">
+          <FinanceProjectCosts />
+        </TabsContent>
+
         {/* ---- Metas de investimento ---- */}
         <TabsContent value="investimentos" className="space-y-4">
           <FinanceInvestments canManage={canManage} />
@@ -389,6 +397,7 @@ export function FinancePage() {
 
         {/* ---- Resumo ---- */}
         <TabsContent value="resumo" className="space-y-5">
+          <FinanceBoletos canManage={canManage} />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <KpiCard title="Receitas realizadas" value={formatCurrency(s?.totalReceitas ?? 0)} icon={ArrowUpCircle} iconBg="bg-success/10" />
             <KpiCard title="Despesas realizadas" value={formatCurrency(s?.totalDespesas ?? 0)} icon={ArrowDownCircle} iconBg="bg-destructive/10" />

@@ -15,6 +15,7 @@ import { runVacationAlerts } from "../modules/hr/hr.service";
 import { runMeasurementDeadlineAlerts } from "../modules/measurements/measurements.service";
 import { runFutureSaleReminders, runProductionDeliveryAlerts } from "../modules/production/production.service";
 import { runFinanceDueAlerts, runReceivableReminders } from "../modules/finance/alerts.service";
+import { runBoletoReminders } from "../modules/finance/costs.routes";
 import { runPurchaseDeliveryAlerts } from "../modules/purchases/purchases.service";
 import { runRecurringGeneration } from "../modules/finance/recurring.routes";
 import { runProductionStepAlerts } from "../modules/production/steps.service";
@@ -62,6 +63,7 @@ export const DAILY_JOBS: { name: string; run: () => Promise<unknown> }[] = [
   { name: "pos-venda", run: () => runPostSaleFollowups() },
   { name: "financeiro-vencimentos", run: () => runFinanceDueAlerts() },
   { name: "contas-a-receber", run: () => runReceivableReminders() },
+  { name: "boletos-a-emitir", run: () => runBoletoReminders() },
   { name: "compras-entrega-atrasada", run: () => runPurchaseDeliveryAlerts() },
   { name: "producao-prazo-etapas", run: () => runProductionStepAlerts() },
   { name: "garantia-fim", run: () => runWarrantyAlerts() },
