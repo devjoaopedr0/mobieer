@@ -301,6 +301,31 @@ export function inferKinds(sorted: Date[]): TimeEntryKind[] {
   });
 }
 
+/** Minutos esperados em cada dia da semana: 0 = domingo … 6 = sábado. */
+export type WorkWeek = number[];
+
+/** Sem jornada própria: segunda a sexta, a semanal dividida por 5 (como sempre foi). */
+export function defaultWorkWeek(weeklyHours: number): WorkWeek {
+  const d = Math.round((weeklyHours / 5) * 60);
+  return [0, d, d, d, d, d, 0];
+}
+
+/** Jornadas gravadas por colaborador; descarta o que não for 7 dias de 0 a 16h. */
+export function parseWorkWeeks(raw: string | null | undefined): Record<string, WorkWeek> {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw ?? "");
+  } catch {
+    return {};
+  }
+  if (!v || typeof v !== "object") return {};
+  const out: Record<string, WorkWeek> = {};
+  for (const [id, w] of Object.entries(v as Record<string, unknown>)) {
+    if (Array.isArray(w) && w.length === 7 && w.every((x) => Number.isInteger(x) && x >= 0 && x <= 960)) out[id] = w as number[];
+  }
+  return out;
+}
+
 export type DayMirror = {
   date: string; // YYYY-MM-DD
   weekday: number;
@@ -315,11 +340,13 @@ export type DayMirror = {
 export function buildMirror(
   entries: { timestamp: Date; kind: TimeEntryKind }[],
   month: string, // YYYY-MM
-  weeklyHours: number
+  weeklyHours: number,
+  /** jornada própria por dia da semana e feriados (aaaa-mm-dd) que não contam como dia de trabalho */
+  opts: { week?: WorkWeek | null; holidays?: Set<string> } = {}
 ): { days: DayMirror[]; totalWorked: number; totalExpected: number; balance: number; faltas: number } {
   const [y, m] = month.split("-").map(Number);
   const daysInMonth = new Date(y, m, 0).getDate();
-  const dailyExpected = Math.round((weeklyHours / 5) * 60); // min, dias úteis
+  const week = opts.week ?? defaultWorkWeek(weeklyHours);
 
   const byDay = new Map<string, { timestamp: Date; kind: TimeEntryKind }[]>();
   for (const e of entries) {
@@ -336,8 +363,8 @@ export function buildMirror(
   for (let d = 1; d <= daysInMonth; d++) {
     const key = `${month}-${String(d).padStart(2, "0")}`;
     const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0 dom ... 6 sáb
-    const isBusinessDay = weekday >= 1 && weekday <= 5;
-    const expected = isBusinessDay ? dailyExpected : 0;
+    const expected = opts.holidays?.has(key) ? 0 : week[weekday] ?? 0;
+    const isBusinessDay = expected > 0;
 
     const list = (byDay.get(key) ?? []).slice().sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
     let worked = 0;

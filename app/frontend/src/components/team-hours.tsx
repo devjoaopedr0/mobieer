@@ -11,7 +11,7 @@ import { apiGet, apiPatch, apiPost, apiPut } from "@/services/api";
 import { errorMessage } from "@/lib/errors";
 
 type Row = {
-  employee: { id: string; fullName: string; registration: string; status: string; weeklyHours?: number; terminatedAt?: string | null };
+  employee: { id: string; fullName: string; registration: string; status: string; weeklyHours?: number; terminatedAt?: string | null; /** minutos de dom a sáb; null = semanal ÷ 5 */ week?: number[] | null };
   workedMinutes: number; expectedMinutes: number; balanceMinutes: number; faltas: number; incompletos: number; atrasos: number; atrasoMinutos: number; diasTrabalhados: number;
   /** ajustes, compensações e pagamentos do banco de horas no mês (já somados ao saldo) */
   adjustmentMinutes?: number;
@@ -109,6 +109,44 @@ export function TeamHoursCard({ month, canManage, canEmployees = false, onPick }
   );
 }
 
+const WEEKDAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+/** minutos -> "4" ou "4:30" (vazio no dia sem trabalho) */
+const asHours = (min: number) => (!min ? "" : min % 60 ? `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}` : String(min / 60));
+
+/** Horas de cada dia da semana: meio período, sábado, quem trabalha no domingo. */
+function WorkWeekEditor({ employeeId, weeklyHours, week, onSaved }: { employeeId: string; weeklyHours: number; week: number[] | null; onSaved: (msg?: string) => void }) {
+  const daily = Math.round((weeklyHours / 5) * 60);
+  const [days, setDays] = useState<string[]>(() => (week ?? [0, daily, daily, daily, daily, daily, 0]).map(asHours));
+  const minutes = days.map((d) => (d.trim() ? toMinutes(d) : 0));
+  const invalid = days.some((d, i) => d.trim() !== "" && minutes[i] === 0) || minutes.some((m) => m > 960) || minutes.every((m) => m === 0);
+  const save = useMutation({
+    mutationFn: (w: number[] | null) => apiPut<{ message?: string }>("/hr/timeclock/workweek", { employeeId, week: w }),
+    onSuccess: (r) => onSaved(r.message),
+    onError: (err) => toast.error(errorMessage(err, "Não foi possível salvar a jornada")),
+  });
+  const total = minutes.reduce((s, m) => s + m, 0);
+  return (
+    <div className="space-y-3 rounded-md border p-3">
+      <p className="text-sm font-medium">Horas de cada dia</p>
+      <div className="grid grid-cols-7 gap-1">
+        {WEEKDAYS.map((w, i) => (
+          <label key={w} className="space-y-1 text-center">
+            <span className="block text-xs text-muted-foreground">{w}</span>
+            <Input className="h-8 px-1 text-center" placeholder="0" aria-label={`Horas de ${w}`} value={days[i]} onChange={(ev) => setDays((d) => d.map((x, k) => (k === i ? ev.target.value : x)))} />
+          </label>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Vazio = folga. Ex.: 4 ou 4:30. {invalid ? "Confira as horas: até 16h por dia e pelo menos um dia com horas." : `${hhmm(total)} por semana.`} Feriados não contam como dia de trabalho.
+      </p>
+      <div className="flex flex-wrap justify-end gap-2">
+        {week && <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => save.mutate(null)}>Voltar para a semanal ÷ 5</Button>}
+        <Button size="sm" disabled={invalid || save.isPending} onClick={() => save.mutate(minutes)}>Salvar horas de cada dia</Button>
+      </div>
+    </div>
+  );
+}
+
 const STATUS_OPTIONS = [
   { value: "ACTIVE", label: "Ativo" },
   { value: "ON_LEAVE", label: "Afastado" },
@@ -182,7 +220,7 @@ function AdjustEmployeeDialog({ row, month, canManage, canEmployees, onClose }: 
               <div className="space-y-1">
                 <Label className="text-xs">Jornada semanal (horas)</Label>
                 <Input inputMode="numeric" value={weeklyHours} onChange={(ev) => setWeeklyHours(ev.target.value)} />
-                <p className="text-xs text-muted-foreground">Horas esperadas por dia útil: {hoursValid ? hhmm(Math.round((Number(weeklyHours) / 5) * 60)) : "—"}.</p>
+                <p className="text-xs text-muted-foreground">{e.week ? "A jornada de cada dia (abaixo) é a que vale no ponto." : `Horas esperadas por dia útil: ${hoursValid ? hhmm(Math.round((Number(weeklyHours) / 5) * 60)) : "—"}.`}</p>
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">Situação</Label>
@@ -209,6 +247,7 @@ function AdjustEmployeeDialog({ row, month, canManage, canEmployees, onClose }: 
             </div>
           </div>
         )}
+        {canManage && <WorkWeekEditor employeeId={e.id} weeklyHours={e.weeklyHours ?? 44} week={e.week ?? null} onSaved={done} />}
         {canManage && (
           <div className="space-y-3 rounded-md border p-3">
             <p className="text-sm font-medium">Horas no banco de horas</p>

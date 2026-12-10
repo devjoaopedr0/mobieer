@@ -811,6 +811,25 @@ function QuoteEditor({ quote, source, config }: { quote: Quote | null; source: Q
                     ) : <span />}
                   </div>
                 ))}
+                {fixingCommissions && !form.commissions.some((c) => c.role === RT_ROLE) && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed p-2 text-sm">
+                    <span className="text-xs text-muted-foreground">Acrescentar RT:</span>
+                    <Select
+                      value="NONE"
+                      onValueChange={(v) => {
+                        const r = (referrers.data?.data ?? []).find((x) => x.id === v);
+                        if (r) set("commissions", [...form.commissions, { userId: "", referrerId: r.id, name: r.name, role: RT_ROLE, percent: toField(r.defaultRtPercent) }]);
+                      }}
+                    >
+                      <SelectTrigger className="h-8 w-60"><SelectValue placeholder="Arquiteto / parceiro" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="NONE">Escolha o arquiteto / parceiro</SelectItem>
+                        {(referrers.data?.data ?? []).map((r) => <SelectItem key={r.id} value={r.id}>{r.name}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                    {!(referrers.data?.data ?? []).length && <span className="text-xs text-muted-foreground">Nenhum arquiteto cadastrado: cadastre em Comercial → Indicadores e RT.</span>}
+                  </div>
+                )}
                 {fixingCommissions && (
                   <div className="flex flex-wrap gap-2">
                     <Button size="sm" disabled={saveCommissions.isPending} onClick={() => saveCommissions.mutate()}>Salvar comissões</Button>
@@ -1023,7 +1042,13 @@ function RtCalculator(p: {
           </Select>
         </Field>
         {!p.line ? (
-          <p className="text-xs text-muted-foreground">Escolha o arquiteto/parceiro para calcular a RT deste orçamento.</p>
+          <p className="text-xs text-muted-foreground">
+            {!p.referrers.length
+              ? "Nenhum arquiteto cadastrado: cadastre em Comercial → Indicadores e RT."
+              : p.canEdit
+                ? "Escolha o arquiteto/parceiro para calcular a RT deste orçamento."
+                : "Orçamento enviado ou aceito: acrescente a RT em Comissões → Acertar comissões."}
+          </p>
         ) : (
           <>
             <div className="flex w-fit overflow-hidden rounded-md border text-xs">

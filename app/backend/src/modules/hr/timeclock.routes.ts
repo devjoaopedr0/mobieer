@@ -7,8 +7,9 @@ import { prisma } from "../../prisma";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { BadRequestError, NotFoundError } from "../../utils/ApiError";
 import { ok } from "../../utils/response";
-import { DEFAULT_SCHEDULE, chosenWithOtherNumber, clockLinkConflicts, duplicatedClockChoices, normalizeClockNumber, parseSchedule, summarizeTeamMonth, buildMirror, clockDisplayName, computeHourBank, fortalezaDay, parsePunchTime, inferKinds, looksLikeSamePerson, matchClockPeople, monthsBetween, parseTimeClockFile } from "./timeclock.service";
+import { DEFAULT_SCHEDULE, chosenWithOtherNumber, clockLinkConflicts, duplicatedClockChoices, normalizeClockNumber, parseSchedule, summarizeTeamMonth, buildMirror, parseWorkWeeks, clockDisplayName, computeHourBank, fortalezaDay, parsePunchTime, inferKinds, looksLikeSamePerson, matchClockPeople, monthsBetween, parseTimeClockFile } from "./timeclock.service";
 import { nextRegistration } from "./hr.service";
+import { holidaysForYear } from "./holidays.service";
 
 const router = Router();
 router.use(authenticate);
@@ -17,6 +18,18 @@ async function ensureEmployee(id: string, organizationId: string) {
   const e = await prisma.employee.findFirst({ where: { id, organizationId } });
   if (!e) throw new NotFoundError("Colaborador não encontrado");
   return e;
+}
+
+const WORKWEEK_KEY = "hr.timeclock.workweeks";
+
+/** Jornadas por colaborador e feriados (sem ponto facultativo) dos meses pedidos. */
+async function clockContext(organizationId: string, months: string[]) {
+  const years = [...new Set(months.map((m) => Number(m.slice(0, 4))))];
+  const [row, lists] = await Promise.all([
+    prisma.setting.findUnique({ where: { key: WORKWEEK_KEY } }),
+    Promise.all(years.map((y) => holidaysForYear(organizationId, y))),
+  ]);
+  return { weeks: parseWorkWeeks(row?.value), holidays: new Set(lists.flat().filter((h) => !h.optional).map((h) => h.date)) };
 }
 
 // GET /api/hr/timeclock/entries?employeeId&from&to
@@ -57,9 +70,10 @@ router.get(
         orderBy: { timestamp: "asc" },
       })
     ).filter((e) => fortalezaDay(e.timestamp).startsWith(month));
-    const mirror = buildMirror(entries, month, employee.weeklyHours);
+    const ctx = await clockContext(req.user!.organizationId, [month]);
+    const mirror = buildMirror(entries, month, employee.weeklyHours, { week: ctx.weeks[employee.id], holidays: ctx.holidays });
     return ok(res, {
-      employee: { id: employee.id, fullName: employee.fullName, registration: employee.registration, weeklyHours: employee.weeklyHours },
+      employee: { id: employee.id, fullName: employee.fullName, registration: employee.registration, weeklyHours: employee.weeklyHours, week: ctx.weeks[employee.id] ?? null },
       month,
       ...mirror,
     });
@@ -89,6 +103,7 @@ router.get(
       orderBy: { timestamp: "asc" },
     });
     const lastDay = `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
+    const ctx = await clockContext(req.user!.organizationId, [month]);
     // lançamentos do banco de horas (ajuste, compensação, pagamento) do mês: entram no saldo,
     // como no Banco de horas; antes o resumo da equipe ignorava o que o RH acertou à mão
     const adjustments = await prisma.hourBankAdjustment.findMany({
@@ -98,16 +113,36 @@ router.get(
     const rows = employees.map((e) => {
       const mine = entries.filter((x) => x.employeeId === e.id && fortalezaDay(x.timestamp).startsWith(month));
       const end = e.terminatedAt ? fortalezaDay(e.terminatedAt) : lastDay;
-      const row = summarizeTeamMonth(buildMirror(mine, month, e.weeklyHours).days, { from: fortalezaDay(e.admittedAt), to: [today, lastDay, end].sort()[0], schedule });
+      const row = summarizeTeamMonth(buildMirror(mine, month, e.weeklyHours, { week: ctx.weeks[e.id], holidays: ctx.holidays }).days, { from: fortalezaDay(e.admittedAt), to: [today, lastDay, end].sort()[0], schedule });
       const adjustmentMinutes = adjustments.filter((a) => a.employeeId === e.id).reduce((sum, a) => sum + a.minutes, 0);
       return {
-        employee: { id: e.id, fullName: e.fullName, registration: e.registration, status: e.status, weeklyHours: e.weeklyHours, terminatedAt: e.terminatedAt },
+        employee: { id: e.id, fullName: e.fullName, registration: e.registration, status: e.status, weeklyHours: e.weeklyHours, terminatedAt: e.terminatedAt, week: ctx.weeks[e.id] ?? null },
         ...row,
         adjustmentMinutes,
         balanceMinutes: row.balanceMinutes + adjustmentMinutes,
       };
     });
     return ok(res, { month, today, schedule, rows });
+  })
+);
+
+// PUT /api/hr/timeclock/workweek { employeeId, week: [dom, seg, …, sáb] em minutos | null } -> jornada de cada dia
+router.put(
+  "/workweek",
+  requirePermission("hr.timeclock.manage"),
+  asyncHandler(async (req, res) => {
+    const input = z
+      .object({ employeeId: z.string().min(1), week: z.array(z.number().int().min(0).max(960)).length(7).nullable() })
+      .parse(req.body);
+    const employee = await ensureEmployee(input.employeeId, req.user!.organizationId);
+    const weeks = parseWorkWeeks((await prisma.setting.findUnique({ where: { key: WORKWEEK_KEY } }))?.value);
+    if (input.week && input.week.every((m) => m === 0)) throw new BadRequestError("Informe as horas de pelo menos um dia");
+    if (input.week) weeks[employee.id] = input.week;
+    else delete weeks[employee.id];
+    const value = JSON.stringify(weeks);
+    await prisma.setting.upsert({ where: { key: WORKWEEK_KEY }, create: { key: WORKWEEK_KEY, value }, update: { value } });
+    await prisma.auditLog.create({ data: { userId: req.user!.id, action: "TIMECLOCK_WORKWEEK_UPDATED", entity: "Employee", entityId: employee.id, details: { week: input.week } } });
+    return ok(res, { week: input.week }, input.week ? "Jornada de cada dia salva" : "Jornada volta a ser a semanal ÷ 5 dias");
   })
 );
 
@@ -147,10 +182,12 @@ router.get(
 
     const fromKey = from.toISOString().slice(0, 10);
     const toKey = to.toISOString().slice(0, 10);
-    const days = monthsBetween(from, to)
+    const months = monthsBetween(from, to);
+    const ctx = await clockContext(req.user!.organizationId, months);
+    const days = months
       .flatMap((month) => {
         const monthEntries = entries.filter((e) => fortalezaDay(e.timestamp).startsWith(month));
-        return buildMirror(monthEntries, month, employee.weeklyHours).days;
+        return buildMirror(monthEntries, month, employee.weeklyHours, { week: ctx.weeks[employee.id], holidays: ctx.holidays }).days;
       })
       .filter((d) => d.date >= fromKey && d.date <= toKey);
 

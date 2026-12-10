@@ -17,12 +17,13 @@ type Computed = { weeks: Week[]; inspection: string; weekends: number };
 
 const br = (iso: string) => iso.split("-").reverse().join("/");
 const toLines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
+const roomList = (s: string) => s.split(",").map((r) => r.trim()).filter(Boolean);
 
 /** Cronograma de montagem que vai para o cliente (modelo da planilha da loja). */
 export function InstallationSchedulePanel({ projectId, canManage }: { projectId: string; canManage: boolean }) {
   const qc = useQueryClient();
   const key = ["installation-schedule", projectId];
-  const q = useQuery({ queryKey: key, queryFn: () => apiGet<{ data: { saved: boolean; data: Data } & Computed }>(`/production/projects/${projectId}/installation-schedule`) });
+  const q = useQuery({ queryKey: key, queryFn: () => apiGet<{ data: { saved: boolean; data: Data; rooms?: string[] } & Computed }>(`/production/projects/${projectId}/installation-schedule`) });
   const [form, setForm] = useState<Data | null>(null);
   // texto livre de cada semana e dos rodapés, uma linha por item
   const [stageText, setStageText] = useState<string[]>([]);
@@ -99,7 +100,29 @@ export function InstallationSchedulePanel({ projectId, canManage }: { projectId:
             </div>
             <div className="space-y-1 lg:col-span-2">
               <Label className="text-xs">Ambientes</Label>
-              <Input disabled={!canManage} value={form.ambientes} onChange={(e) => setForm({ ...form, ambientes: e.target.value })} />
+              <Input disabled={!canManage} value={form.ambientes} placeholder="Cozinha, Quarto casal…" onChange={(e) => setForm({ ...form, ambientes: e.target.value })} />
+              {canManage && !!q.data?.data.rooms?.length && (
+                <div className="flex flex-wrap gap-1 pt-1">
+                  <span className="text-xs text-muted-foreground">Do contrato:</span>
+                  {q.data.data.rooms.map((r) => {
+                    const on = roomList(form.ambientes).some((x) => x.toLowerCase() === r.toLowerCase());
+                    return (
+                      <button
+                        key={r}
+                        type="button"
+                        aria-pressed={on}
+                        className={`rounded-full border px-2 py-0.5 text-xs ${on ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted"}`}
+                        onClick={() => {
+                          const cur = roomList(form.ambientes).filter((x) => x.toLowerCase() !== form.ambientes.trim().toLowerCase() || q.data!.data.rooms!.some((y) => y.toLowerCase() === x.toLowerCase()));
+                          setForm({ ...form, ambientes: (on ? cur.filter((x) => x.toLowerCase() !== r.toLowerCase()) : [...cur, r]).join(", ") });
+                        }}
+                      >
+                        {on ? "✓ " : ""}{r}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
           <div className="space-y-1">
@@ -128,7 +151,8 @@ export function InstallationSchedulePanel({ projectId, canManage }: { projectId:
               </CardHeader>
               <CardContent>
                 <Textarea
-                  rows={4}
+                  rows={7}
+                  className="min-h-[150px] resize-y"
                   disabled={!canManage}
                   placeholder={"O que será instalado — uma linha por item\nEx.: Módulos inferiores e superiores da cozinha"}
                   value={stageText[i] ?? ""}
@@ -151,7 +175,7 @@ export function InstallationSchedulePanel({ projectId, canManage }: { projectId:
           ] as const).map(([k, label]) => (
             <div key={k} className="space-y-1">
               <Label className="text-xs">{label}</Label>
-              <Textarea rows={4} disabled={!canManage} value={texts[k]} onChange={(e) => setTexts({ ...texts, [k]: e.target.value })} />
+              <Textarea rows={7} className="min-h-[150px] resize-y" disabled={!canManage} value={texts[k]} onChange={(e) => setTexts({ ...texts, [k]: e.target.value })} />
             </div>
           ))}
         </CardContent>

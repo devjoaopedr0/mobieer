@@ -3,7 +3,8 @@
  * uma vez para a equipe inteira e depois separada por pessoa.
  */
 import { prisma } from "../../prisma";
-import { buildMirror, computeHourBank } from "../hr/timeclock.service";
+import { buildMirror, computeHourBank, parseWorkWeeks } from "../hr/timeclock.service";
+import { holidaysForYear } from "../hr/holidays.service";
 import type { MonthRange, RawUserMonth } from "./productivity.rules";
 
 const empty = (): RawUserMonth => ({ activities: [], timeLogs: [], stepsCompleted: 0, tasks: [], clock: null });
@@ -52,9 +53,15 @@ export async function loadMonth(organizationId: string, range: MonthRange, userI
     });
     // dia que ainda não chegou não é falta
     const hoje = now.toISOString().slice(0, 10);
+    const [weeksRow, holidays] = await Promise.all([
+      prisma.setting.findUnique({ where: { key: "hr.timeclock.workweeks" } }),
+      holidaysForYear(organizationId, Number(range.month.slice(0, 4))),
+    ]);
+    const weeks = parseWorkWeeks(weeksRow?.value);
+    const off = new Set(holidays.filter((h) => !h.optional).map((h) => h.date));
     for (const e of employees) {
       const mine = entries.filter((x) => x.employeeId === e.id);
-      const days = buildMirror(mine, range.month, e.weeklyHours).days.filter((d) => d.date <= hoje);
+      const days = buildMirror(mine, range.month, e.weeklyHours, { week: weeks[e.id], holidays: off }).days.filter((d) => d.date <= hoje);
       const bank = computeHourBank(days, []);
       // sem nenhuma marcação no mês, o ponto não foi importado: não é "N faltas"
       out.get(e.userId!)!.clock = mine.length
