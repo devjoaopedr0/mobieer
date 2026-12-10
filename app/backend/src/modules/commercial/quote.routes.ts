@@ -17,10 +17,12 @@ import { notifyUser, notifyUsersWithPermission } from "../../lib/notify";
 import { whereHasPermission } from "../../lib/user-roles";
 import { storeGeneratedPdf } from "../docgen/docgen.service";
 import { brl } from "../templates/contract.service";
-import { PAYMENT_METHODS, QuoteRuleError, computeQuote, normalizePricing, type PricingConfig } from "./quote.rules";
+import { PAYMENT_LABEL, PAYMENT_METHODS, QuoteRuleError, computeQuote, normalizePricing, type PricingConfig } from "./quote.rules";
 import { CATEGORY_COMMISSION, CATEGORY_SALE, CATEGORY_TECHNICAL_RESERVE, FinanceAdjustError, applyAdjustments, planCommissions, planFinance, type FinanceAdjustment } from "./quote.finance";
 import { hasBudgetValues, roomsFromParsed } from "./quote.promob";
 import { acceptBlock } from "./quote-accept.rules";
+import { annualRows, annualTotals } from "./annual-report.rules";
+import { csvFileName, toCsv } from "../../utils/csv";
 import { MAX_PARTS, PART_METHODS, PaymentPartsError, partsText, planRepayment, resolveParts, validateParts } from "./payment-parts.rules";
 import { closedMonthFor, settledQuote } from "./commission-tiers.service";
 import { PRICING_SETTING, calcToData, loadPricing, nextQuoteNumber, quoteInclude, quotePdf, serializeQuote } from "./quote.service";
@@ -296,6 +298,68 @@ router.get(
 );
 
 // ------------------------------------------------------------------ CRUD
+
+// GET /api/commercial/quotes/annual-report?year=2026 -> planilha (CSV) dos contratos fechados no ano
+router.get(
+  "/annual-report",
+  requirePermission("commercial.read"),
+  asyncHandler(async (req, res) => {
+    const year = Number(req.query.year ?? new Date().getFullYear());
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new BadRequestError("Ano inválido");
+    // margem de um dia: o ano é contado no fuso da loja
+    const range = { gte: new Date(Date.UTC(year - 1, 11, 31)), lt: new Date(Date.UTC(year + 1, 0, 2)) };
+    const quotes = await prisma.commercialQuote.findMany({
+      where: {
+        organizationId: req.user!.organizationId,
+        ...(canSeeAll(req) ? {} : { sellerId: req.user!.id }),
+        approvedAt: { not: null },
+        OR: [{ competenceDate: range }, { competenceDate: null, approvedAt: range }],
+      },
+      select: {
+        number: true, version: true, kind: true, status: true, cancelReason: true, approvedAt: true, competenceDate: true,
+        total: true, discount: true, commissionPercent: true, commissionBase: true, paymentTerms: true, paymentMethod: true, installments: true,
+        client: { select: { name: true } }, project: { select: { code: true, name: true } }, seller: { select: { name: true } },
+        commissions: { select: { amount: true } },
+      },
+    });
+    const rows = annualRows(
+      quotes.map((q) => ({
+        number: q.number, version: q.version, kind: q.kind, status: q.status, cancelReason: q.cancelReason, approvedAt: q.approvedAt, competenceDate: q.competenceDate,
+        total: Number(q.total), discount: Number(q.discount),
+        commissions: Math.round(q.commissions.reduce((s, c) => s + Number(c.amount), 0) * 100) / 100,
+        client: q.client.name, project: q.project ? `${q.project.code} - ${q.project.name}` : null, seller: q.seller.name,
+        payment: q.paymentTerms?.trim() || `${PAYMENT_LABEL[q.paymentMethod as keyof typeof PAYMENT_LABEL] ?? q.paymentMethod}${q.installments > 1 ? ` em ${q.installments}x` : ""}`,
+      })),
+      year
+    );
+    const totals = annualTotals(rows);
+    type Line = { month: string; when: Date | null; number: string; kind: string; client: string; project: string | null; seller: string; total: number | null; discount: number | null; commissions: number | null; payment: string; situation: string };
+    const lines: Line[] = [
+      ...rows.map((r) => ({ month: r.month, when: r.approvedAt, number: `${r.number}${r.version > 1 ? ` v${r.version}` : ""}`, kind: r.kind === "ADENDO" ? "Adendo" : "Contrato", client: r.client, project: r.project, seller: r.seller, total: r.total, discount: r.discount, commissions: r.commissions, payment: r.payment, situation: r.situation })),
+      // resumo: total fechado de cada mês e do ano (sem os cancelados)
+      ...totals.months.map((m) => ({ month: m.month, when: null, number: "", kind: "", client: `TOTAL DO MÊS (${m.count} fechado${m.count > 1 ? "s" : ""})`, project: null, seller: "", total: m.total, discount: null, commissions: null, payment: "", situation: "" })),
+      { month: String(year), when: null, number: "", kind: "", client: `TOTAL DO ANO (${totals.count} fechado${totals.count === 1 ? "" : "s"})`, project: null, seller: "", total: totals.total, discount: null, commissions: null, payment: "", situation: "" },
+    ];
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${csvFileName(`contratos-fechados-${year}`)}"`);
+    return res.send(
+      toCsv(lines, [
+        { header: "Mês (competência)", value: (l) => l.month },
+        { header: "Aceite", value: (l) => l.when },
+        { header: "Orçamento", value: (l) => l.number },
+        { header: "Tipo", value: (l) => l.kind },
+        { header: "Cliente", value: (l) => l.client },
+        { header: "Projeto", value: (l) => l.project },
+        { header: "Vendedor", value: (l) => l.seller },
+        { header: "Total", value: (l) => l.total },
+        { header: "Desconto", value: (l) => l.discount },
+        { header: "Comissões", value: (l) => l.commissions },
+        { header: "Pagamento", value: (l) => l.payment },
+        { header: "Situação", value: (l) => l.situation },
+      ])
+    );
+  })
+);
 
 // GET /api/commercial/quotes?clientId&opportunityId&status&approval=PENDING
 router.get(

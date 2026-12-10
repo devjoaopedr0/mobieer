@@ -42,16 +42,29 @@ async function projectFor(id: string, organizationId: string) {
   const p = await prisma.project.findFirst({
     where: { id, organizationId },
     select: {
-      id: true, code: true, name: true, organizationId: true,
+      id: true, code: true, name: true, organizationId: true, clientId: true,
       client: { select: { id: true, name: true, address: true, street: true, addressNumber: true, district: true, city: true, state: true } },
       quotes: { where: { status: "APPROVED", kind: "PADRAO" }, orderBy: { approvedAt: "desc" }, take: 1, select: { number: true, items: { select: { room: true }, orderBy: { position: "asc" } } } },
     },
   });
   if (!p) throw new NotFoundError("Projeto não encontrado");
+  // contrato aceito sem projeto ligado: vale o último aceito do cliente sem projeto
+  if (!p.quotes.length) {
+    const loose = await prisma.commercialQuote.findFirst({
+      where: { organizationId, clientId: p.clientId, projectId: null, status: "APPROVED", kind: "PADRAO" },
+      orderBy: { approvedAt: "desc" },
+      select: { number: true, items: { select: { room: true }, orderBy: { position: "asc" } } },
+    });
+    if (loose) p.quotes.push(loose);
+  }
   // ambientes dos adendos aceitos entram depois dos do contrato
   await withAddenda(organizationId, p.quotes[0]);
   return p;
 }
+
+/** Ambientes do contrato (e dos adendos aceitos), sem repetir. */
+const contractRooms = (p: Awaited<ReturnType<typeof projectFor>>) =>
+  [...new Set((p.quotes[0]?.items ?? []).map((i) => i.room?.trim()).filter((r): r is string => Boolean(r)))];
 
 async function holidaySet(organizationId: string, start: string, end: string) {
   const years = new Set([Number(start.slice(0, 4)), Number(end.slice(0, 4))]);
@@ -83,7 +96,7 @@ async function suggestion(p: Awaited<ReturnType<typeof projectFor>>): Promise<In
   const street = [c.street && `${c.street}${c.addressNumber ? `, ${c.addressNumber}` : ""}`, c.district].filter(Boolean).join(" — ");
   const legacy = splitCityFromAddress(c.address);
   const city = c.city ? `${c.city} - ${c.state ?? ""}`.trim() : legacy.city?.replace(" / ", " - ");
-  const rooms = [...new Set((p.quotes[0]?.items ?? []).map((i) => i.room?.trim()).filter((r): r is string => Boolean(r)))];
+  const rooms = contractRooms(p);
   return {
     start,
     end,
@@ -106,7 +119,7 @@ router.get(
     const p = await projectFor(req.params.projectId, req.user!.organizationId);
     const saved = await load(p.id);
     const data = saved ?? (await suggestion(p));
-    return ok(res, { saved: Boolean(saved), data, ...(await compute(p.organizationId, data)) });
+    return ok(res, { saved: Boolean(saved), data, rooms: contractRooms(p), ...(await compute(p.organizationId, data)) });
   })
 );
 

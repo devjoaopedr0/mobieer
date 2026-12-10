@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAuth } from "@/hooks/use-auth";
 import { errorMessage } from "@/lib/errors";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import { apiGet, apiOpen, apiPatch, apiPost } from "@/services/api";
+import { apiDownload, apiGet, apiOpen, apiPatch, apiPost } from "@/services/api";
 
 type Ref = { id: string; name: string };
 type Contract = {
@@ -110,12 +110,25 @@ export function ContractsTab() {
   if (q.isLoading) return <p className="p-6 text-sm text-muted-foreground">Carregando contratos…</p>;
   if (!q.data) return <p className="p-6 text-sm text-destructive">{errorMessage(q.error, "Não foi possível carregar os contratos")}</p>;
   const { contracts, pending } = q.data;
+  const thisYear = new Date().getFullYear();
+  const report = (year: number) =>
+    apiDownload(`/commercial/quotes/annual-report?year=${year}`, `contratos-fechados-${year}.csv`).catch((e) => toast.error(errorMessage(e, "Não foi possível gerar o relatório")));
 
   return (
     <div className="space-y-4">
       <Card>
         <CardHeader className="py-3">
-          <CardTitle className="text-base">Contratos gerados</CardTitle>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-base">Contratos gerados</CardTitle>
+            <div className="flex items-center gap-1">
+              <span className="text-xs text-muted-foreground">Relatório anual dos contratos fechados:</span>
+              {[thisYear - 1, thisYear].map((y) => (
+                <Button key={y} size="sm" variant="outline" title={`Planilha com as vendas fechadas em ${y}, mês a mês, com total do ano`} onClick={() => void report(y)}>
+                  <FileDown className="mr-1 h-4 w-4" /> {y}
+                </Button>
+              ))}
+            </div>
+          </div>
           <p className="text-xs text-muted-foreground">Editar reabre o texto do jeito que ficou (forma de pagamento, parcelas, cláusulas). Ao gerar de novo, o número continua o mesmo e a versão anterior sai do portal do cliente.</p>
         </CardHeader>
         <CardContent className="overflow-x-auto p-0">
