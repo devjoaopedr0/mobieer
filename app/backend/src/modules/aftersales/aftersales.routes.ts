@@ -95,6 +95,7 @@ function serializeInspection(i: InspectionRow, photoCount = 0, roomPhotos: Map<s
       photoCount: roomPhotos.get(r.id) ?? 0,
       pendencies: r.pendencies.map((p) => ({
         id: p.id, kind: p.kind, description: p.description, targetRoomName: p.targetRoomName, status: p.status, resolutionNote: p.resolutionNote,
+        responsible: p.responsible, dueDate: p.dueDate ? p.dueDate.toISOString().slice(0, 10) : null, stage: p.stage, note: p.note, quantity: p.quantity, material: p.material, serviceType: p.serviceType,
         createdAt: p.createdAt, createdBy: p.createdBy?.name ?? null, resolvedAt: p.resolvedAt, resolvedBy: p.resolvedBy?.name ?? null,
         transfers: p.transfers.map((t) => ({ from: t.fromRoom.name, to: t.toRoom.name, reason: t.reason, by: t.by?.name ?? null, at: t.createdAt })),
       })),

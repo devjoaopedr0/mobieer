@@ -4694,6 +4694,17 @@ model InstallationDiaryEntry {
   problems       String?                       @db.Text
   materialsUsed  String?                       @db.Text
   missingParts   String?                       @db.Text
+  // relatório de visita à obra (modelo da loja)
+  visitDate            DateTime? @db.Date
+  team                 String? // equipe de montagem
+  visitStatus          String? // EM_ANDAMENTO | PARADA | CONCLUIDA
+  roomsChecked         String[]  @default([])
+  materialsNeeded      String?   @db.Text
+  materialsRequestedTo String?
+  materialsEta         DateTime? @db.Date
+  nextServices         String?   @db.Text
+  nextVisitAt          DateTime? @db.Date
+  expectedFinishAt     DateTime? @db.Date
   createdAt      DateTime                      @default(now())
   attachments    InstallationDiaryAttachment[]
 
@@ -5213,6 +5224,7 @@ enum InspectionPendencyKind {
   PECA_FALTANTE // bloqueia a conclusão do ambiente enquanto aberta (a montagem pode seguir)
   MUDANCA_AMBIENTE // peça ou serviço que é de outro ambiente
   OUTRA
+  COMPRA_SERVICO // compra de material ou serviço externo (corte, pintura, vidro…)
 }
 
 enum InspectionPendencyStatus {
@@ -5255,6 +5267,15 @@ model InspectionPendency {
   kind           InspectionPendencyKind
   description    String
   targetRoomName String? // mudança de ambiente: para onde a peça vai
+  // plano de ação da finalização da montagem (planilha da loja)
+  responsible    String? // quem resolve: pessoa da equipe, montador, fornecedor (texto)
+  dueDate        DateTime? @db.Date
+  stage          String? // etapa ou semana ("1", "Etapa 2")
+  note           String?   @db.Text
+  // compras e serviços externos
+  quantity       String?
+  material       String?
+  serviceType    String? // COMPRA | CORTE | PINTURA | VIDRO | SERVICO | OUTRO
   status         InspectionPendencyStatus @default(ABERTA)
   resolutionNote String?
   resolvedAt     DateTime?

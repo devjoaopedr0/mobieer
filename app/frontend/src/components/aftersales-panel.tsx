@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarCheck, CheckCircle2, ClipboardCheck, Download, FileText, Loader2, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { apiDelete, apiDownload, apiGet, apiPatch, apiPost } from "@/services/api";
+import { apiDelete, apiDownload, apiGet, apiOpen, apiPatch, apiPost } from "@/services/api";
 import { errorMessage } from "@/lib/errors";
 import { cn, formatDate } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
@@ -329,6 +329,13 @@ function InspectionDialog({ inspection: i, canEdit, onClose, onChanged }: { insp
             </div>
           ))}
           <InspectionRooms inspectionId={i.id} rooms={i.rooms} canEdit={canEdit} draft={i.status === "DRAFT"} onChanged={onChanged} />
+          {i.rooms.length > 0 && (
+            <div className="flex justify-end">
+              <Button size="sm" variant="outline" onClick={() => void apiOpen(`/aftersales/inspections/${i.id}/adjustments.pdf`).catch((e) => toast.error(errorMessage(e, "Não foi possível abrir o PDF")))}>
+                <FileText className="mr-1 h-4 w-4" /> Relatório de ajustes pós-montagem (PDF)
+              </Button>
+            </div>
+          )}
           <div className="space-y-1"><Label className="text-xs">Pendências (texto livre; em branco, vão as pendências abertas dos ambientes)</Label><Textarea disabled={!editable} rows={3} value={pendencias} onChange={(e) => setPendencias(e.target.value)} placeholder="Ex.: tapa-furo cinza, regulagem das portas do G-volume" /></div>
           <div className="space-y-1"><Label className="text-xs">Observações</Label><Textarea disabled={!editable} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
           <div className="space-y-1">
