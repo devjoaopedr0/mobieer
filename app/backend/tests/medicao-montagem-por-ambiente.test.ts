@@ -8,6 +8,8 @@ import { roomCoverage } from "../src/modules/fieldwork/room-coverage.rules";
 import { assemblyRoomState, lateRoomNames, roomDeadline } from "../src/modules/agenda/assembly-room.rules";
 
 const d = (s: string) => new Date(`${s}T00:00:00Z`);
+/** "agora" ao meio-dia em Fortaleza (15h UTC) */
+const at = (s: string) => new Date(`${s}T15:00:00Z`);
 
 test("cobertura: ambiente medido pelo vínculo, pelo nome e medida sem cadastro", () => {
   const r = roomCoverage(
@@ -43,10 +45,10 @@ test("cobertura: versão antiga, visita cancelada e medida repetida não contam 
 
 test("ambiente da montagem: prazo especial manda e o atraso é por dia", () => {
   assert.equal(roomDeadline({ scheduledFor: d("2026-12-10"), dueAt: d("2026-12-15") })?.toISOString().slice(0, 10), "2026-12-15");
-  assert.equal(assemblyRoomState({ scheduledFor: d("2026-12-10"), dueAt: null, doneAt: null }, d("2026-12-10")), "HOJE");
-  assert.equal(assemblyRoomState({ scheduledFor: d("2026-12-10"), dueAt: null, doneAt: null }, d("2026-12-11")), "ATRASADO");
-  assert.equal(assemblyRoomState({ scheduledFor: d("2026-12-10"), dueAt: d("2026-12-15"), doneAt: null }, d("2026-12-12")), "PENDENTE");
-  assert.equal(assemblyRoomState({ scheduledFor: d("2026-12-10"), dueAt: d("2026-12-15"), doneAt: new Date() }, d("2026-12-20")), "CONCLUIDO");
+  assert.equal(assemblyRoomState({ scheduledFor: d("2026-12-10"), dueAt: null, doneAt: null }, at("2026-12-10")), "HOJE");
+  assert.equal(assemblyRoomState({ scheduledFor: d("2026-12-10"), dueAt: null, doneAt: null }, at("2026-12-11")), "ATRASADO");
+  assert.equal(assemblyRoomState({ scheduledFor: d("2026-12-10"), dueAt: d("2026-12-15"), doneAt: null }, at("2026-12-12")), "PENDENTE");
+  assert.equal(assemblyRoomState({ scheduledFor: d("2026-12-10"), dueAt: d("2026-12-15"), doneAt: new Date() }, at("2026-12-20")), "CONCLUIDO");
 });
 
 test("ambientes atrasados da montagem saem pelo nome", () => {
@@ -55,5 +57,11 @@ test("ambientes atrasados da montagem saem pelo nome", () => {
     { name: "Sala", scheduledFor: d("2026-12-11"), dueAt: null, doneAt: null },
     { name: "Suíte", scheduledFor: d("2026-12-01"), dueAt: null, doneAt: d("2026-12-02") },
   ];
-  assert.deepEqual(lateRoomNames(rooms, d("2026-12-10")), ["Cozinha"]);
+  assert.deepEqual(lateRoomNames(rooms, at("2026-12-10")), ["Cozinha"]);
+});
+
+test("atraso do ambiente segue o dia de Fortaleza, não o do servidor", () => {
+  // 10/12 às 23:30 em Fortaleza já é 11/12 em UTC: o ambiente de hoje ainda é "Hoje"
+  assert.equal(assemblyRoomState({ scheduledFor: d("2026-12-10"), dueAt: null, doneAt: null }, new Date("2026-12-11T02:30:00Z")), "HOJE");
+  assert.equal(assemblyRoomState({ scheduledFor: d("2026-12-10"), dueAt: null, doneAt: null }, new Date("2026-12-11T03:30:00Z")), "ATRASADO");
 });

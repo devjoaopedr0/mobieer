@@ -20,7 +20,10 @@ export type RoomDeadline = {
   doneAt: Date | null;
 };
 
-const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+/** Data gravada como DATE (meia-noite UTC): o próprio dia, sem fuso. */
+const dateDay = (d: Date) => d.toISOString().slice(0, 10);
+/** Hoje no fuso da loja (Fortaleza), não no do servidor (UTC). */
+const storeToday = (now: Date) => now.toLocaleDateString("en-CA", { timeZone: "America/Fortaleza" });
 
 /** Data que manda no atraso: prazo especial; se não houver, a data prevista. */
 export const roomDeadline = (r: Pick<RoomDeadline, "scheduledFor" | "dueAt">) => r.dueAt ?? r.scheduledFor;
@@ -29,9 +32,9 @@ export function assemblyRoomState(room: RoomDeadline, now: Date): AssemblyRoomSt
   if (room.doneAt) return "CONCLUIDO";
   const deadline = roomDeadline(room);
   if (!deadline) return "PENDENTE";
-  const today = startOfDay(now);
-  if (today > startOfDay(deadline)) return "ATRASADO";
-  if (today === startOfDay(room.scheduledFor ?? deadline)) return "HOJE";
+  const today = storeToday(now);
+  if (today > dateDay(deadline)) return "ATRASADO";
+  if (today === dateDay(room.scheduledFor ?? deadline)) return "HOJE";
   return "PENDENTE";
 }
 
