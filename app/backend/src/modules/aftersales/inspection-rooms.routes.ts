@@ -7,6 +7,8 @@
  *   POST   /inspection-rooms/:roomId/pendencies   abre uma pendência no ambiente
  *   PATCH  /inspection-pendencies/:id             resolve ou reabre
  *   POST   /inspection-pendencies/:id/transfer    passa a pendência para outro ambiente (fica registrado)
+ *   GET    /pendencies?status=ABERTA|TODAS        pendências de todas as obras (aba Pendências das montagens)
+ *   GET    /inspections/:id/adjustments.pdf       relatório de ajustes pós-montagem
  *
  * Os ambientes e as pendências seguem editáveis depois de concluída a vistoria:
  * é o acompanhamento até a entrega de cada ambiente. O checklist não muda.
@@ -23,7 +25,8 @@ import { asyncHandler } from "../../utils/asyncHandler";
 import { BadRequestError, NotFoundError } from "../../utils/ApiError";
 import { ok } from "../../utils/response";
 import { registerFileEntity } from "../files/files.service";
-import { PENDENCY_KIND_LABEL, ROOM_STATUS_LABEL, roomStatusProblem, statusAfterNewPendency, transferProblem } from "./inspection-rooms.rules";
+import { PENDENCY_KIND_LABEL, ROOM_STATUS_LABEL, pendencyLate, roomStatusProblem, statusAfterNewPendency, transferProblem } from "./inspection-rooms.rules";
+import { adjustmentsPdf } from "./adjustments.pdf";
 
 registerFileEntity("SiteInspectionRoom", {
   label: "Ambiente da vistoria",
@@ -62,6 +65,26 @@ async function pendencyFor(id: string, u: User) {
 
 const log = (userId: string, action: string, entityId: string, details: Record<string, unknown>) =>
   prisma.auditLog.create({ data: { userId, action, entity: "SiteInspection", entityId, details: details as object } });
+
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida");
+const opt = (max: number) => z.string().trim().max(max).nullable().optional();
+/** Plano de ação: quem resolve, prazo, etapa, observação; compras: quantidade, material e serviço. */
+const planFields = {
+  responsible: opt(120),
+  dueDate: day.nullable().optional(),
+  stage: opt(40),
+  note: opt(1000),
+  quantity: opt(40),
+  material: opt(200),
+  serviceType: z.enum(["COMPRA", "CORTE", "PINTURA", "VIDRO", "SERVICO", "OUTRO"]).nullable().optional(),
+};
+const planData = (v: { responsible?: string | null; dueDate?: string | null; stage?: string | null; note?: string | null; quantity?: string | null; material?: string | null; serviceType?: string | null }) => {
+  const out: Record<string, unknown> = {};
+  for (const k of ["responsible", "stage", "note", "quantity", "material", "serviceType"] as const) if (v[k] !== undefined) out[k] = v[k] || null;
+  if (v.dueDate !== undefined) out.dueDate = v.dueDate ? new Date(`${v.dueDate}T00:00:00Z`) : null;
+  return out;
+};
+const todayDay = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Fortaleza" });
 
 router.post(
   "/inspections/:id/rooms",
@@ -117,13 +140,14 @@ router.post(
         kind: z.nativeEnum(InspectionPendencyKind),
         description: z.string().trim().min(2, "Descreva a pendência").max(500),
         targetRoomName: z.string().trim().max(120).nullable().optional(),
+        ...planFields,
       })
       .parse(req.body);
     if (input.kind === "MUDANCA_AMBIENTE" && !input.targetRoomName) throw new BadRequestError("Diga para qual ambiente a peça vai");
     const room = await roomFor(req.params.roomId, req.user!);
     await prisma.$transaction([
       prisma.inspectionPendency.create({
-        data: { inspectionId: room.inspection.id, roomId: room.id, kind: input.kind, description: input.description, targetRoomName: input.kind === "MUDANCA_AMBIENTE" ? input.targetRoomName : null, createdById: req.user!.id },
+        data: { inspectionId: room.inspection.id, roomId: room.id, kind: input.kind, description: input.description, ...planData(input), targetRoomName: input.kind === "MUDANCA_AMBIENTE" ? input.targetRoomName : null, createdById: req.user!.id },
       }),
       prisma.siteInspectionRoom.update({ where: { id: room.id }, data: { status: statusAfterNewPendency(room.status), updatedById: req.user!.id } }),
     ]);
@@ -136,8 +160,16 @@ router.patch(
   "/inspection-pendencies/:id",
   canManage,
   asyncHandler(async (req, res) => {
-    const input = z.object({ status: z.enum(["ABERTA", "RESOLVIDA"]), resolutionNote: z.string().trim().max(500).nullable().optional() }).parse(req.body);
+    const input = z
+      .object({ status: z.enum(["ABERTA", "RESOLVIDA"]).optional(), resolutionNote: z.string().trim().max(500).nullable().optional(), description: z.string().trim().min(2).max(500).optional(), ...planFields })
+      .parse(req.body);
     const p = await pendencyFor(req.params.id, req.user!);
+    // só os dados do plano (responsável, prazo…): a situação fica como está
+    if (!input.status) {
+      await prisma.inspectionPendency.update({ where: { id: p.id }, data: { ...planData(input), ...(input.description ? { description: input.description } : {}) } });
+      await log(req.user!.id, "INSPECTION_PENDENCY_UPDATED", p.inspectionId, { room: p.room.name, description: p.description });
+      return ok(res, null, "Pendência atualizada");
+    }
     const resolved = input.status === "RESOLVIDA";
     await prisma.inspectionPendency.update({
       where: { id: p.id },
@@ -165,6 +197,59 @@ router.post(
     ]);
     await log(req.user!.id, "INSPECTION_PENDENCY_TRANSFERRED", p.inspectionId, { description: p.description, from: p.room.name, to: to!.name, reason: input.reason || null });
     return ok(res, null, `Pendência passada de ${p.room.name} para ${to!.name}`);
+  })
+);
+
+// GET /api/aftersales/pendencies?status=ABERTA|TODAS -> pendências de todas as obras, da mais atrasada para a mais nova
+router.get(
+  "/pendencies",
+  requirePermission("organization.read"),
+  asyncHandler(async (req, res) => {
+    const all = String(req.query.status ?? "ABERTA") === "TODAS";
+    const rows = await prisma.inspectionPendency.findMany({
+      where: { inspection: inScope(req.user!), ...(all ? {} : { status: "ABERTA" }) },
+      orderBy: [{ dueDate: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }],
+      take: 1000,
+      include: {
+        room: { select: { name: true } },
+        createdBy: { select: { name: true } },
+        inspection: { select: { id: true, status: true, project: { select: { id: true, code: true, name: true, client: { select: { name: true } } } } } },
+      },
+    });
+    const today = todayDay();
+    return ok(
+      res,
+      rows.map((p) => ({
+        id: p.id, kind: p.kind, kindLabel: PENDENCY_KIND_LABEL[p.kind] ?? p.kind, description: p.description, targetRoomName: p.targetRoomName,
+        status: p.status, responsible: p.responsible, dueDate: p.dueDate ? p.dueDate.toISOString().slice(0, 10) : null, stage: p.stage, note: p.note,
+        quantity: p.quantity, material: p.material, serviceType: p.serviceType, late: pendencyLate(p, today),
+        room: p.room.name, createdAt: p.createdAt, createdBy: p.createdBy?.name ?? null,
+        inspection: { id: p.inspection.id, status: p.inspection.status },
+        project: { id: p.inspection.project.id, code: p.inspection.project.code, name: p.inspection.project.name, client: p.inspection.project.client.name },
+      }))
+    );
+  })
+);
+
+// GET /api/aftersales/inspections/:id/adjustments.pdf -> relatório de ajustes pós-montagem da obra
+router.get(
+  "/inspections/:id/adjustments.pdf",
+  requirePermission("organization.read"),
+  asyncHandler(async (req, res) => {
+    const i = await prisma.siteInspection.findFirst({
+      where: { id: req.params.id, ...inScope(req.user!) },
+      include: {
+        project: { select: { code: true, name: true, client: { select: { name: true, street: true, addressNumber: true, district: true, city: true, address: true } } } },
+        rooms: { orderBy: [{ position: "asc" }, { createdAt: "asc" }], include: { pendencies: { orderBy: { createdAt: "asc" } } } },
+      },
+    });
+    if (!i) throw new NotFoundError("Vistoria não encontrada");
+    const c = i.project.client;
+    const address = [[c.street, c.addressNumber].filter(Boolean).join(", "), c.district, c.city].filter(Boolean).join(" — ") || c.address;
+    const pdf = await adjustmentsPdf({ client: c.name, project: { code: i.project.code, name: i.project.name }, address, issuedAt: new Date(), rooms: i.rooms });
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `inline; filename="ajustes-pos-montagem-${i.project.code}.pdf"`);
+    return res.send(pdf);
   })
 );
 

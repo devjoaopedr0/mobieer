@@ -11,7 +11,19 @@ import { Input } from "@/components/ui/input";
 import { FileAttachments } from "@/components/file-attachments";
 
 export type RoomStatus = "NAO_VISTORIADO" | "APROVADO" | "COM_PENDENCIA" | "REPROVADO";
-type PendencyKind = "PECA_FALTANTE" | "MUDANCA_AMBIENTE" | "OUTRA";
+type PendencyKind = "PECA_FALTANTE" | "MUDANCA_AMBIENTE" | "OUTRA" | "COMPRA_SERVICO";
+/** Plano de ação da pendência (planilha de finalizações) e, na compra, o material. */
+type Plan = { responsible: string; dueDate: string; stage: string; note: string; quantity: string; material: string; serviceType: string };
+type PendencyForm = { kind: PendencyKind; description: string; target: string } & Plan;
+const emptyPlan: Plan = { responsible: "", dueDate: "", stage: "", note: "", quantity: "", material: "", serviceType: "" };
+const planBody = (v: Plan) => ({
+  responsible: v.responsible.trim() || null, dueDate: v.dueDate || null, stage: v.stage.trim() || null, note: v.note.trim() || null,
+  quantity: v.quantity.trim() || null, material: v.material.trim() || null, serviceType: v.serviceType || null,
+});
+const SERVICES = [["COMPRA", "Compra"], ["CORTE", "Corte"], ["PINTURA", "Pintura"], ["VIDRO", "Vidro / espelho"], ["SERVICO", "Serviço externo"], ["OUTRO", "Outro"]] as const;
+const serviceLabel = (s: string | null) => SERVICES.find(([k]) => k === s)?.[1] ?? s ?? "";
+const brDay = (d: string | null) => (d ? d.split("-").reverse().join("/") : "");
+const todayDay = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Fortaleza" });
 export type InspectionRoom = {
   id: string;
   name: string;
@@ -24,6 +36,13 @@ export type InspectionRoom = {
     kind: PendencyKind;
     description: string;
     targetRoomName: string | null;
+    responsible?: string | null;
+    dueDate?: string | null;
+    stage?: string | null;
+    note?: string | null;
+    quantity?: string | null;
+    material?: string | null;
+    serviceType?: string | null;
     status: "ABERTA" | "RESOLVIDA";
     resolutionNote: string | null;
     createdAt: string;
@@ -43,7 +62,36 @@ const KIND: { key: PendencyKind; label: string }[] = [
   { key: "PECA_FALTANTE", label: "Peça faltante" },
   { key: "MUDANCA_AMBIENTE", label: "Mudança de ambiente" },
   { key: "OUTRA", label: "Outra" },
+  { key: "COMPRA_SERVICO", label: "Compra / serviço externo" },
 ];
+/** Responsável, prazo, etapa e observação; na compra, quantidade, material e serviço. */
+function PlanFields({ value, purchase, onChange, onSave, onCancel, pending }: { value: Plan; purchase: boolean; onChange: (v: Partial<Plan>) => void; onSave?: () => void; onCancel?: () => void; pending?: boolean }) {
+  return (
+    <div className="mt-1.5 flex w-full flex-wrap gap-1.5">
+      {purchase && (
+        <>
+          <Input className="h-8 w-16 text-xs" placeholder="Qtd." aria-label="Quantidade" value={value.quantity} onChange={(e) => onChange({ quantity: e.target.value })} />
+          <Input className="h-8 min-w-[10rem] flex-1 text-xs" placeholder="Material" aria-label="Material" value={value.material} onChange={(e) => onChange({ material: e.target.value })} />
+          <select className={selectCls} aria-label="Serviço" value={value.serviceType} onChange={(e) => onChange({ serviceType: e.target.value })}>
+            <option value="">Serviço…</option>
+            {SERVICES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        </>
+      )}
+      <Input className="h-8 w-40 text-xs" placeholder="Responsável" aria-label="Responsável" value={value.responsible} onChange={(e) => onChange({ responsible: e.target.value })} />
+      <Input className="h-8 w-36 text-xs" type="date" aria-label="Prazo" title="Prazo" value={value.dueDate} onChange={(e) => onChange({ dueDate: e.target.value })} />
+      <Input className="h-8 w-24 text-xs" placeholder="Etapa" aria-label="Etapa" value={value.stage} onChange={(e) => onChange({ stage: e.target.value })} />
+      <Input className="h-8 min-w-[10rem] flex-1 text-xs" placeholder="Observação" aria-label="Observação" value={value.note} onChange={(e) => onChange({ note: e.target.value })} />
+      {onSave && (
+        <>
+          <Button size="sm" className="h-8" disabled={pending} onClick={onSave}>{pending && <Loader2 className="h-3 w-3 animate-spin" />} Salvar</Button>
+          <Button size="sm" variant="ghost" className="h-8" onClick={onCancel}>Cancelar</Button>
+        </>
+      )}
+    </div>
+  );
+}
+
 const kindLabel = (k: PendencyKind) => KIND.find((x) => x.key === k)?.label ?? "Pendência";
 const selectCls = "h-8 rounded-md border bg-background px-2 text-xs";
 const fail = (msg: string) => (e: unknown) => toast.error(errorMessage(e, msg));
@@ -88,15 +136,16 @@ export function InspectionRooms({ inspectionId, rooms, canEdit, draft, onChanged
 function RoomCard({ room: r, rooms, canEdit, draft, onDone }: { room: InspectionRoom; rooms: InspectionRoom[]; canEdit: boolean; draft: boolean; onDone: (r: { message?: string }) => void }) {
   const [note, setNote] = useState(r.note ?? "");
   const [photos, setPhotos] = useState(false);
-  const [adding, setAdding] = useState<{ kind: PendencyKind; description: string; target: string } | null>(null);
+  const [adding, setAdding] = useState<PendencyForm | null>(null);
+  const [editingPlan, setEditingPlan] = useState<({ id: string } & Plan) | null>(null);
   const [moving, setMoving] = useState<{ id: string; to: string; reason: string } | null>(null);
   const missing = r.pendencies.filter((p) => p.status === "ABERTA" && p.kind === "PECA_FALTANTE").length;
 
   const patch = useMutation({ mutationFn: (body: { status?: RoomStatus; note?: string | null }) => apiPatch<{ message?: string }>(`/aftersales/inspection-rooms/${r.id}`, body), onSuccess: onDone, onError: fail("Não foi possível salvar o ambiente") });
   const remove = useMutation({ mutationFn: () => apiDelete<{ message?: string }>(`/aftersales/inspection-rooms/${r.id}`), onSuccess: onDone, onError: fail("Não foi possível retirar o ambiente") });
   const addPendency = useMutation({
-    mutationFn: (v: { kind: PendencyKind; description: string; target: string }) =>
-      apiPost<{ message?: string }>(`/aftersales/inspection-rooms/${r.id}/pendencies`, { kind: v.kind, description: v.description.trim(), targetRoomName: v.target.trim() || null }),
+    mutationFn: (v: PendencyForm) =>
+      apiPost<{ message?: string }>(`/aftersales/inspection-rooms/${r.id}/pendencies`, { kind: v.kind, description: v.description.trim(), targetRoomName: v.target.trim() || null, ...planBody(v) }),
     onSuccess: (res) => { setAdding(null); onDone(res); },
     onError: fail("Não foi possível registrar a pendência"),
   });
@@ -104,6 +153,11 @@ function RoomCard({ room: r, rooms, canEdit, draft, onDone }: { room: Inspection
     mutationFn: (v: { id: string; status: "ABERTA" | "RESOLVIDA" }) => apiPatch<{ message?: string }>(`/aftersales/inspection-pendencies/${v.id}`, { status: v.status }),
     onSuccess: onDone,
     onError: fail("Não foi possível alterar a pendência"),
+  });
+  const savePlan = useMutation({
+    mutationFn: (v: { id: string } & Plan) => apiPatch<{ message?: string }>(`/aftersales/inspection-pendencies/${v.id}`, planBody(v)),
+    onSuccess: (res) => { setEditingPlan(null); onDone(res); },
+    onError: fail("Não foi possível salvar a pendência"),
   });
   const transfer = useMutation({
     mutationFn: (v: { id: string; to: string; reason: string }) => apiPost<{ message?: string }>(`/aftersales/inspection-pendencies/${v.id}/transfer`, { toRoomId: v.to, reason: v.reason.trim() || null }),
@@ -160,12 +214,27 @@ function RoomCard({ room: r, rooms, canEdit, draft, onDone }: { room: Inspection
                       {p.status === "ABERTA" && rooms.length > 1 && (
                         <Button size="sm" variant="ghost" className="h-6 px-1.5 text-xs" onClick={() => setMoving({ id: p.id, to: "", reason: "" })}><ArrowRightLeft className="h-3 w-3" /> Outro ambiente</Button>
                       )}
+                      {p.status === "ABERTA" && (
+                        <Button size="sm" variant="ghost" className="h-6 px-1.5 text-xs" onClick={() => setEditingPlan({ id: p.id, responsible: p.responsible ?? "", dueDate: p.dueDate ?? "", stage: p.stage ?? "", note: p.note ?? "", quantity: p.quantity ?? "", material: p.material ?? "", serviceType: p.serviceType ?? "" })}>Editar</Button>
+                      )}
                       <Button size="sm" variant="ghost" className="h-6 px-1.5 text-xs" disabled={setPendency.isPending} onClick={() => setPendency.mutate({ id: p.id, status: p.status === "ABERTA" ? "RESOLVIDA" : "ABERTA" })}>
                         {p.status === "ABERTA" ? <><CheckCircle2 className="h-3 w-3" /> Resolver</> : <><RotateCcw className="h-3 w-3" /> Reabrir</>}
                       </Button>
                     </span>
                   )}
                 </div>
+                {(p.kind === "COMPRA_SERVICO" && (p.material || p.quantity || p.serviceType)) && (
+                  <p>{[p.quantity, p.material, p.serviceType ? `(${serviceLabel(p.serviceType)})` : ""].filter(Boolean).join(" ")}</p>
+                )}
+                {(p.responsible || p.dueDate || p.stage || p.note) && (
+                  <p className="flex flex-wrap gap-x-3">
+                    {p.responsible && <span>Responsável: <b>{p.responsible}</b></span>}
+                    {p.dueDate && <span className={p.status === "ABERTA" && p.dueDate < todayDay() ? "font-medium text-destructive" : ""}>Prazo: {brDay(p.dueDate)}{p.status === "ABERTA" && p.dueDate < todayDay() ? " (atrasada)" : ""}</span>}
+                    {p.stage && <span>Etapa: {p.stage}</span>}
+                    {p.note && <span className="text-muted-foreground">{p.note}</span>}
+                  </p>
+                )}
+                {editingPlan?.id === p.id && <PlanFields value={editingPlan} purchase={p.kind === "COMPRA_SERVICO"} onChange={(v) => setEditingPlan({ ...editingPlan, ...v })} onSave={() => savePlan.mutate(editingPlan)} onCancel={() => setEditingPlan(null)} pending={savePlan.isPending} />}
                 <p className="text-muted-foreground">
                   Aberta em {formatDate(p.createdAt)}{p.createdBy ? ` por ${p.createdBy}` : ""}
                   {p.resolvedAt ? ` · resolvida em ${formatDate(p.resolvedAt)}${p.resolvedBy ? ` por ${p.resolvedBy}` : ""}` : ""}
@@ -194,13 +263,14 @@ function RoomCard({ room: r, rooms, canEdit, draft, onDone }: { room: Inspection
             <select className={selectCls} aria-label="Tipo da pendência" value={adding.kind} onChange={(e) => setAdding({ ...adding, kind: e.target.value as PendencyKind })}>
               {KIND.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}
             </select>
-            <Input className="h-8 min-w-[12rem] flex-1 text-xs" autoFocus placeholder={adding.kind === "PECA_FALTANTE" ? "Qual peça (ex.: porta do aéreo 2)" : "Descreva a pendência"} value={adding.description} onChange={(e) => setAdding({ ...adding, description: e.target.value })} />
+            <Input className="h-8 min-w-[12rem] flex-1 text-xs" autoFocus placeholder={adding.kind === "PECA_FALTANTE" ? "Qual peça (ex.: porta do aéreo 2)" : adding.kind === "COMPRA_SERVICO" ? "O que comprar ou fazer (ex.: fruteira de canto)" : "Descreva a pendência"} value={adding.description} onChange={(e) => setAdding({ ...adding, description: e.target.value })} />
             {adding.kind === "MUDANCA_AMBIENTE" && (
               <>
                 <Input className="h-8 w-40 text-xs" list={`rooms-${r.id}`} placeholder="Vai para qual ambiente" value={adding.target} onChange={(e) => setAdding({ ...adding, target: e.target.value })} />
                 <datalist id={`rooms-${r.id}`}>{rooms.filter((x) => x.id !== r.id).map((x) => <option key={x.id} value={x.name} />)}</datalist>
               </>
             )}
+            <PlanFields value={adding} purchase={adding.kind === "COMPRA_SERVICO"} onChange={(v) => setAdding({ ...adding, ...v })} />
             <Button size="sm" className="h-8" disabled={adding.description.trim().length < 2 || (adding.kind === "MUDANCA_AMBIENTE" && !adding.target.trim()) || addPendency.isPending} onClick={() => addPendency.mutate(adding)}>
               {addPendency.isPending && <Loader2 className="h-3 w-3 animate-spin" />} Registrar
             </Button>
@@ -208,7 +278,7 @@ function RoomCard({ room: r, rooms, canEdit, draft, onDone }: { room: Inspection
           </div>
         ) : (
           <div className="flex flex-wrap gap-1.5">
-            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setAdding({ kind: "PECA_FALTANTE", description: "", target: "" })}><Plus className="h-3 w-3" /> Pendência</Button>
+            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setAdding({ kind: "PECA_FALTANTE", description: "", target: "", ...emptyPlan })}><Plus className="h-3 w-3" /> Pendência</Button>
             <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setPhotos((v) => !v)}><Camera className="h-3 w-3" /> Fotos ({r.photoCount})</Button>
           </div>
         ))}

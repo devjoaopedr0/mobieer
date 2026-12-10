@@ -239,7 +239,7 @@ export function ProjectDetailPage() {
 
       <ProjectTimeline projectId={p.id} />
 
-      <Tabs defaultValue="visao">
+      <Tabs defaultValue={new URLSearchParams(window.location.search).get("aba") ?? "visao"}>
         <TabsList className="h-auto flex-wrap">
           <TabsTrigger value="visao">Visão geral</TabsTrigger>
           <TabsTrigger value="documents">Documentos ({p._count.documents})</TabsTrigger>

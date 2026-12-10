@@ -17,9 +17,51 @@ export const PENDENCY_KIND_LABEL: Record<string, string> = {
   PECA_FALTANTE: "Peça faltante",
   MUDANCA_AMBIENTE: "Mudança de ambiente",
   OUTRA: "Outra",
+  COMPRA_SERVICO: "Compra / serviço externo",
+};
+
+/** Tipos de compra e serviço externo (coluna "Serviço" da planilha de finalizações). */
+export const SERVICE_TYPE_LABEL: Record<string, string> = {
+  COMPRA: "Compra",
+  CORTE: "Corte",
+  PINTURA: "Pintura",
+  VIDRO: "Vidro / espelho",
+  SERVICO: "Serviço externo",
+  OUTRO: "Outro",
 };
 
 type Pendency = { kind: string; status: string };
+
+/** Pendência em aberto com o prazo vencido (dia da loja, aaaa-mm-dd). */
+export const pendencyLate = (p: { status: string; dueDate: Date | null }, today: string) =>
+  p.status === "ABERTA" && !!p.dueDate && p.dueDate.toISOString().slice(0, 10) < today;
+
+export type ReportPendency = {
+  kind: string;
+  status: string;
+  description: string;
+  targetRoomName?: string | null;
+  responsible?: string | null;
+  dueDate?: Date | null;
+  stage?: string | null;
+  note?: string | null;
+  quantity?: string | null;
+  material?: string | null;
+  serviceType?: string | null;
+};
+
+/**
+ * Relatório de ajustes pós-montagem: as pendências em aberto de cada ambiente
+ * (sem as compras) e, à parte, as compras e serviços externos em aberto.
+ */
+export function adjustmentsReport(rooms: { name: string; pendencies: ReportPendency[] }[]) {
+  const open = (p: ReportPendency) => p.status === "ABERTA";
+  const byRoom = rooms
+    .map((r) => ({ name: r.name, items: r.pendencies.filter((p) => open(p) && p.kind !== "COMPRA_SERVICO") }))
+    .filter((r) => r.items.length);
+  const purchases = rooms.flatMap((r) => r.pendencies.filter((p) => open(p) && p.kind === "COMPRA_SERVICO").map((p) => ({ ...p, room: r.name })));
+  return { byRoom, purchases, count: byRoom.reduce((n, r) => n + r.items.length, 0) };
+}
 
 const clean = (s: string) => s.replace(/\s+/g, " ").trim();
 

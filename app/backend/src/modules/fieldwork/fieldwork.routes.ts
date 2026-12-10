@@ -24,6 +24,7 @@ import { dateQuery } from "../../utils/query";
 import { ok } from "../../utils/response";
 import { pipeToResponse } from "../../utils/stream";
 import { localPeriod } from "../contractors/contractors.service";
+import { diaryPdf } from "./diary.pdf";
 import { hourBank, measureChanged, performanceSummary, ratingAverage, validateRating, validateRoomMeasure } from "./fieldwork.service";
 
 const router = Router();
@@ -217,7 +218,31 @@ export const diaryInput = z.object({
   missingParts: z.string().max(4000).nullable().optional(),
   roomId: z.string().min(1).nullable().optional(),
   contractorId: z.string().min(1).nullable().optional(),
+  // relatório de visita à obra (modelo da loja); vazio = não informado
+  visitDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().or(z.literal("")),
+  team: z.string().max(200).nullable().optional(),
+  visitStatus: z.enum(["EM_ANDAMENTO", "PARADA", "CONCLUIDA"]).nullable().optional().or(z.literal("")),
+  /** ambientes verificados: lista JSON ou separados por vírgula */
+  roomsChecked: z.preprocess((v) => {
+    if (Array.isArray(v)) return v;
+    if (typeof v !== "string" || !v.trim()) return [];
+    try {
+      const j = JSON.parse(v);
+      if (Array.isArray(j)) return j;
+    } catch {
+      // texto simples
+    }
+    return v.split(",");
+  }, z.array(z.string().trim().max(120)).max(40)).optional(),
+  materialsNeeded: z.string().max(4000).nullable().optional(),
+  materialsRequestedTo: z.string().max(200).nullable().optional(),
+  materialsEta: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().or(z.literal("")),
+  nextServices: z.string().max(4000).nullable().optional(),
+  nextVisitAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().or(z.literal("")),
+  expectedFinishAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().or(z.literal("")),
 });
+
+const asDay = (v: string | null | undefined) => (v ? new Date(`${v}T00:00:00Z`) : null);
 
 export const diaryInclude = {
   author: { select: { id: true, name: true } },
@@ -261,6 +286,16 @@ export async function createDiaryEntry(opts: {
         problems: txt(opts.input.problems),
         materialsUsed: txt(opts.input.materialsUsed),
         missingParts: txt(opts.input.missingParts),
+        visitDate: asDay(opts.input.visitDate),
+        team: txt(opts.input.team),
+        visitStatus: opts.input.visitStatus || null,
+        roomsChecked: [...new Set((opts.input.roomsChecked ?? []).map((r) => r.trim()).filter(Boolean))],
+        materialsNeeded: txt(opts.input.materialsNeeded),
+        materialsRequestedTo: txt(opts.input.materialsRequestedTo),
+        materialsEta: asDay(opts.input.materialsEta),
+        nextServices: txt(opts.input.nextServices),
+        nextVisitAt: asDay(opts.input.nextVisitAt),
+        expectedFinishAt: asDay(opts.input.expectedFinishAt),
         attachments: {
           create: uploaded.map((u) => ({ kind: kindOf(u.file.mimetype), storageKey: u.key, fileName: u.file.originalname, mimeType: u.file.mimetype, size: u.file.size })),
         },
@@ -281,6 +316,69 @@ router.get(
     await assertProjectAccess(req.params.projectId, req.user!);
     const rows = await prisma.installationDiaryEntry.findMany({ where: { projectId: req.params.projectId }, include: diaryInclude, orderBy: { createdAt: "desc" }, take: 200 });
     return ok(res, rows);
+  })
+);
+
+// GET /api/fieldwork/projects/:projectId/diary-rooms -> ambientes do projeto, para marcar os verificados
+router.get(
+  "/projects/:projectId/diary-rooms",
+  requirePermission("timeline.read"),
+  asyncHandler(async (req, res) => {
+    await assertProjectAccess(req.params.projectId, req.user!);
+    const rooms = await prisma.projectRoom.findMany({ where: { projectId: req.params.projectId }, orderBy: { position: "asc" }, select: { name: true } });
+    return ok(res, [...new Set(rooms.map((r) => r.name.trim()).filter(Boolean))]);
+  })
+);
+
+// GET /api/fieldwork/projects/:projectId/diary.pdf?entry=<id> -> relatório de visita (um registro) ou o diário inteiro
+router.get(
+  "/projects/:projectId/diary.pdf",
+  requirePermission("timeline.read"),
+  asyncHandler(async (req, res) => {
+    const { projectId } = req.params;
+    await assertProjectAccess(projectId, req.user!);
+    const entryId = typeof req.query.entry === "string" && req.query.entry ? req.query.entry : null;
+    const [project, rows, pendencies] = await Promise.all([
+      prisma.project.findFirst({
+        where: { id: projectId, organizationId: req.user!.organizationId },
+        select: { code: true, name: true, client: { select: { name: true, street: true, addressNumber: true, district: true, city: true, address: true } } },
+      }),
+      prisma.installationDiaryEntry.findMany({ where: { projectId, ...(entryId ? { id: entryId } : {}) }, include: { ...diaryInclude, attachments: { orderBy: { createdAt: "asc" as const } } }, orderBy: { createdAt: "asc" }, take: 200 }),
+      prisma.inspectionPendency.findMany({ where: { status: "ABERTA", inspection: { projectId } }, include: { room: { select: { name: true } } }, orderBy: { createdAt: "asc" }, take: 200 }),
+    ]);
+    if (!project) throw new NotFoundError("Projeto não encontrado");
+    if (entryId && !rows.length) throw new NotFoundError("Registro do diário não encontrado");
+    // até 6 fotos por registro (e 30 no diário inteiro), lidas do armazenamento
+    let budget = 30;
+    const entries = [];
+    for (const e of rows) {
+      const photos: Buffer[] = [];
+      for (const a of e.attachments.filter((x) => x.kind === "FOTO").slice(0, 6)) {
+        if (budget <= 0) break;
+        const bytes = await storage.getBytes(a.storageKey).catch(() => null);
+        if (bytes) {
+          photos.push(bytes);
+          budget--;
+        }
+      }
+      entries.push({
+        createdAt: e.createdAt, author: e.author?.name ?? null, contractor: e.contractor?.name ?? null, visitDate: e.visitDate, team: e.team, visitStatus: e.visitStatus,
+        progressPct: e.progressPct, roomsChecked: e.roomsChecked, room: e.room?.name ?? null, description: e.description, problems: e.problems, missingParts: e.missingParts,
+        materialsUsed: e.materialsUsed, materialsNeeded: e.materialsNeeded, materialsRequestedTo: e.materialsRequestedTo, materialsEta: e.materialsEta,
+        nextServices: e.nextServices, nextVisitAt: e.nextVisitAt, expectedFinishAt: e.expectedFinishAt, photos, files: e.attachments.map((a) => a.fileName),
+      });
+    }
+    const c = project.client;
+    const pdf = await diaryPdf({
+      client: c.name,
+      project: { code: project.code, name: project.name },
+      address: [[c.street, c.addressNumber].filter(Boolean).join(", "), c.district, c.city].filter(Boolean).join(" — ") || c.address,
+      openPendencies: pendencies.map((p) => `${p.room.name}: ${p.description}${p.responsible ? ` (${p.responsible})` : ""}`),
+      entries,
+    });
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `inline; filename="${entryId ? "visita" : "diario"}-${project.code}.pdf"`);
+    return res.send(pdf);
   })
 );
 

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, History, Loader2, Plus, Ruler, Star } from "lucide-react";
+import { Camera, FileDown, History, Loader2, Plus, Ruler, Star } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { apiGet, apiPatch, apiPost, apiPostForm } from "@/services/api";
+import { apiGet, apiOpen, apiPatch, apiPost, apiPostForm } from "@/services/api";
 import { errorMessage } from "@/lib/errors";
 import { compressImage } from "@/lib/image";
 import { useAuth } from "@/hooks/use-auth";
@@ -262,7 +262,22 @@ type Entrada = {
   contractor: { name: string } | null;
   room: { name: string } | null;
   attachments: { id: string; kind: string; fileName: string; mimeType: string | null }[];
+  // relatório de visita à obra
+  visitDate?: string | null;
+  team?: string | null;
+  visitStatus?: string | null;
+  roomsChecked?: string[];
+  materialsNeeded?: string | null;
+  materialsRequestedTo?: string | null;
+  materialsEta?: string | null;
+  nextServices?: string | null;
+  nextVisitAt?: string | null;
+  expectedFinishAt?: string | null;
 };
+
+const VISIT_STATUS = [["EM_ANDAMENTO", "Em andamento"], ["PARADA", "Parada"], ["CONCLUIDA", "Concluída"]] as const;
+const emptyVisit = { visitDate: "", team: "", visitStatus: "", roomsChecked: [] as string[], materialsNeeded: "", materialsRequestedTo: "", materialsEta: "", nextServices: "", nextVisitAt: "", expectedFinishAt: "" };
+const brDay = (d: string | null | undefined) => (d ? d.slice(0, 10).split("-").reverse().join("/") : "");
 
 /**
  * Diário da montagem. `basePath` permite usar a mesma tela na área do montador
@@ -272,6 +287,14 @@ export function InstallationDiary({ projectId, basePath = "/fieldwork", podeEscr
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [f, setF] = useState({ description: "", progressPct: "", problems: "", missingParts: "", materialsUsed: "" });
+  // campos do relatório de visita (modelo da loja); o PDF só existe do lado da equipe
+  const [v, setV] = useState(emptyVisit);
+  const [newRoom, setNewRoom] = useState("");
+  const team = basePath === "/fieldwork";
+  const roomsQ = useQuery({ queryKey: ["diary-rooms", projectId], queryFn: () => apiGet<{ data: string[] }>(`/fieldwork/projects/${projectId}/diary-rooms`), enabled: team && podeEscrever });
+  const roomOptions = [...new Set([...(roomsQ.data?.data ?? []), ...v.roomsChecked])];
+  const toggleRoom = (r: string) => setV((x) => ({ ...x, roomsChecked: x.roomsChecked.includes(r) ? x.roomsChecked.filter((y) => y !== r) : [...x.roomsChecked, r] }));
+  const pdf = (entry?: string) => apiOpen(`/fieldwork/projects/${projectId}/diary.pdf${entry ? `?entry=${entry}` : ""}`).catch((e) => toast.error(errorMessage(e, "Não foi possível abrir o PDF")));
   const [arquivos, setArquivos] = useState<File[]>([]);
 
   const path = `${basePath}/projects/${projectId}/diary`;
@@ -283,12 +306,15 @@ export function InstallationDiary({ projectId, basePath = "/fieldwork", podeEscr
       fd.append("description", f.description);
       if (f.progressPct) fd.append("progressPct", f.progressPct);
       for (const k of ["problems", "missingParts", "materialsUsed"] as const) if (f[k]) fd.append(k, f[k]);
+      for (const k of ["visitDate", "team", "visitStatus", "materialsNeeded", "materialsRequestedTo", "materialsEta", "nextServices", "nextVisitAt", "expectedFinishAt"] as const) if (v[k]) fd.append(k, v[k]);
+      if (v.roomsChecked.length) fd.append("roomsChecked", JSON.stringify(v.roomsChecked));
       for (const a of arquivos) fd.append("files", a.type.startsWith("image/") ? await compressImage(a) : a);
       return apiPostForm<{ message?: string }>(path, fd);
     },
     onSuccess: (r) => {
       toast.success(r.message ?? "Registro adicionado");
       setF({ description: "", progressPct: "", problems: "", missingParts: "", materialsUsed: "" });
+      setV(emptyVisit);
       setArquivos([]);
       qc.invalidateQueries({ queryKey: ["diary", projectId] });
     },
@@ -299,7 +325,10 @@ export function InstallationDiary({ projectId, basePath = "/fieldwork", podeEscr
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-base">Diário da montagem ({entradas.length})</CardTitle>
+        <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
+          <span>Diário da montagem ({entradas.length})</span>
+          {team && entradas.length > 0 && <Button size="sm" variant="outline" onClick={() => void pdf()}><FileDown className="mr-1 h-4 w-4" /> Diário completo (PDF)</Button>}
+        </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         {podeEscrever && (
@@ -317,6 +346,41 @@ export function InstallationDiary({ projectId, basePath = "/fieldwork", podeEscr
               <Input placeholder="Peças faltando" value={f.missingParts} onChange={(e) => setF({ ...f, missingParts: e.target.value })} />
               <Input placeholder="Materiais usados" value={f.materialsUsed} onChange={(e) => setF({ ...f, materialsUsed: e.target.value })} />
             </div>
+            <details className="rounded-md border border-dashed p-2">
+              <summary className="cursor-pointer text-xs font-medium">Relatório de visita (data, equipe, ambientes, materiais e próxima visita)</summary>
+              <div className="mt-2 space-y-2">
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <label className="space-y-1 text-xs"><span className="text-muted-foreground">Data da visita</span><Input type="date" value={v.visitDate} onChange={(e) => setV({ ...v, visitDate: e.target.value })} /></label>
+                  <label className="space-y-1 text-xs"><span className="text-muted-foreground">Equipe de montagem</span><Input value={v.team} placeholder="Quem montou" onChange={(e) => setV({ ...v, team: e.target.value })} /></label>
+                  <label className="space-y-1 text-xs"><span className="text-muted-foreground">Situação da montagem</span>
+                    <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={v.visitStatus} onChange={(e) => setV({ ...v, visitStatus: e.target.value })}>
+                      <option value="">—</option>
+                      {VISIT_STATUS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <div className="space-y-1 text-xs">
+                  <span className="text-muted-foreground">Ambientes verificados</span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {roomOptions.map((r) => (
+                      <button key={r} type="button" aria-pressed={v.roomsChecked.includes(r)} onClick={() => toggleRoom(r)} className={`rounded-full border px-2 py-0.5 ${v.roomsChecked.includes(r) ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted"}`}>
+                        {v.roomsChecked.includes(r) ? "✓ " : ""}{r}
+                      </button>
+                    ))}
+                    <Input className="h-7 w-40 text-xs" placeholder="Outro ambiente" value={newRoom} onChange={(e) => setNewRoom(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (newRoom.trim()) { toggleRoom(newRoom.trim()); setNewRoom(""); } } }} />
+                  </div>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <label className="space-y-1 text-xs sm:col-span-3"><span className="text-muted-foreground">Materiais necessários (peças, ferragens, quantidades)</span><Input value={v.materialsNeeded} onChange={(e) => setV({ ...v, materialsNeeded: e.target.value })} /></label>
+                  <label className="space-y-1 text-xs"><span className="text-muted-foreground">Pedido encaminhado para</span><Input value={v.materialsRequestedTo} onChange={(e) => setV({ ...v, materialsRequestedTo: e.target.value })} /></label>
+                  <label className="space-y-1 text-xs"><span className="text-muted-foreground">Previsão dos materiais</span><Input type="date" value={v.materialsEta} onChange={(e) => setV({ ...v, materialsEta: e.target.value })} /></label>
+                  <label className="space-y-1 text-xs"><span className="text-muted-foreground">Retorno previsto</span><Input type="date" value={v.nextVisitAt} onChange={(e) => setV({ ...v, nextVisitAt: e.target.value })} /></label>
+                  <label className="space-y-1 text-xs sm:col-span-2"><span className="text-muted-foreground">Serviços previstos para a próxima etapa</span><Input value={v.nextServices} onChange={(e) => setV({ ...v, nextServices: e.target.value })} /></label>
+                  <label className="space-y-1 text-xs"><span className="text-muted-foreground">Previsão de conclusão</span><Input type="date" value={v.expectedFinishAt} onChange={(e) => setV({ ...v, expectedFinishAt: e.target.value })} /></label>
+                </div>
+                <p className="text-[11px] text-muted-foreground">As pendências da obra (responsável, prazo, compras) ficam na vistoria e entram no PDF do relatório.</p>
+              </div>
+            </details>
             <input
               ref={fileRef}
               type="file"
@@ -349,11 +413,19 @@ export function InstallationDiary({ projectId, basePath = "/fieldwork", podeEscr
                 <span className="text-xs text-muted-foreground">{new Date(e.createdAt).toLocaleString("pt-BR")}</span>
                 {e.progressPct !== null && <Badge variant="secondary">{e.progressPct}%</Badge>}
                 {e.room && <span className="text-xs text-muted-foreground">{e.room.name}</span>}
+                {e.visitDate && <span className="text-xs text-muted-foreground">visita de {brDay(e.visitDate)}</span>}
+                {e.visitStatus && <Badge variant="muted">{VISIT_STATUS.find(([k]) => k === e.visitStatus)?.[1] ?? e.visitStatus}</Badge>}
+                {team && <button type="button" className="ml-auto text-xs text-primary hover:underline" onClick={() => void pdf(e.id)}>PDF da visita</button>}
               </p>
+              {!!e.roomsChecked?.length && <p className="text-xs text-muted-foreground">Ambientes: {e.roomsChecked.join(", ")}{e.team ? ` · equipe: ${e.team}` : ""}</p>}
               <p className="whitespace-pre-wrap">{e.description}</p>
               {e.problems && <p className="text-xs text-destructive">Problema: {e.problems}</p>}
               {e.missingParts && <p className="text-xs text-warning">Falta: {e.missingParts}</p>}
               {e.materialsUsed && <p className="text-xs text-muted-foreground">Materiais: {e.materialsUsed}</p>}
+              {e.materialsNeeded && <p className="text-xs text-warning">Precisa: {e.materialsNeeded}{e.materialsRequestedTo ? ` · pedido a ${e.materialsRequestedTo}` : ""}{e.materialsEta ? ` · previsão ${brDay(e.materialsEta)}` : ""}</p>}
+              {(e.nextServices || e.nextVisitAt || e.expectedFinishAt) && (
+                <p className="text-xs text-muted-foreground">Próxima: {[e.nextServices, e.nextVisitAt ? `retorno ${brDay(e.nextVisitAt)}` : "", e.expectedFinishAt ? `conclusão prevista ${brDay(e.expectedFinishAt)}` : ""].filter(Boolean).join(" · ")}</p>
+              )}
               {e.attachments.length > 0 && (
                 <div className="mt-1 flex flex-wrap gap-2">
                   {e.attachments.map((a) => (
