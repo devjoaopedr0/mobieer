@@ -684,8 +684,11 @@ router.post(
       if (e instanceof QuoteRuleError) throw new BadRequestError(e.message);
       throw e;
     }
+    // PDF só com parte dos ambientes fica num documento à parte: não substitui o PDF
+    // completo do orçamento, que é o que vale para o valor aceito
+    const generatedFrom = pdf.partial ? `quote:${cur.id}:parcial` : `quote:${cur.id}`;
     const previous = await prisma.projectDocument.findFirst({
-      where: { organizationId: cur.organizationId, generatedFrom: `quote:${cur.id}` },
+      where: { organizationId: cur.organizationId, generatedFrom },
       orderBy: { version: "desc" },
       select: { id: true },
     });
@@ -694,9 +697,9 @@ router.post(
       clientId: cur.clientId,
       projectId: cur.projectId,
       type: "ORCAMENTO",
-      generatedFrom: `quote:${cur.id}`,
-      title: `Orçamento ${cur.number}${cur.version > 1 ? ` v${cur.version}` : ""}`,
-      fileName: `orcamento-${cur.number.toLowerCase()}${cur.version > 1 ? `-v${cur.version}` : ""}.pdf`,
+      generatedFrom,
+      title: `Orçamento ${cur.number}${cur.version > 1 ? ` v${cur.version}` : ""}${pdf.partial ? " (ambientes escolhidos)" : ""}`,
+      fileName: `orcamento-${cur.number.toLowerCase()}${cur.version > 1 ? `-v${cur.version}` : ""}${pdf.partial ? "-parcial" : ""}.pdf`,
       buffer: pdf.buffer,
       visibleToClient: false,
       uploadedById: req.user!.id,

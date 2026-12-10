@@ -192,7 +192,7 @@ export async function quotePdf(
   q: ReturnType<typeof serializeQuote>,
   organizationId: string,
   itemIds?: string[]
-): Promise<{ buffer: Buffer; total: number; itemCount: number }> {
+): Promise<{ buffer: Buffer; total: number; itemCount: number; partial: boolean }> {
   const [org, seller, pricing] = await Promise.all([
     prisma.organization.findUnique({ where: { id: organizationId }, include: { enterprise: true } }),
     prisma.user.findUnique({ where: { id: q.seller.id }, select: { name: true, signatureImage: true } }),
@@ -260,5 +260,5 @@ export async function quotePdf(
     // o prazo combinado neste orçamento vale mais que o padrão da configuração
     config: { ...pricing.document, deliveryText: q.deliveryText?.trim() || pricing.document.deliveryText, deliveryDays: q.deliveryDays ?? pricing.document.deliveryDays },
   });
-  return { buffer, total: selection.total, itemCount: selection.items.length };
+  return { buffer, total: selection.total, itemCount: selection.items.length, partial: selection.partial };
 }
