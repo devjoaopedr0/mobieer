@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { quoteModelPdf } from "../src/modules/commercial/quote.pdf";
-import { DEFAULT_PRICING, ambCode, computeQuote, normalizePricing, obsLabel, paymentText, quoteObservations, quoteRooms, type PricingConfig, type QuoteInput } from "../src/modules/commercial/quote.rules";
+import { DEFAULT_PRICING, ambCode, computeQuote, normalizePricing, obsLabel, paymentText, quoteObservations, quoteRooms, selectPdfItems, type PricingConfig, type QuoteInput } from "../src/modules/commercial/quote.rules";
 
 // a mecânica do preço testada sem o frete e o imposto de referência (eles têm teste próprio)
 const SEM_REF = { ...DEFAULT_PRICING, defaultFreightPercent: 0, defaultTaxPercent: 0 };
@@ -158,6 +158,43 @@ test("cômodos do orçamento: sem repetir, na ordem, e item sem cômodo entra pe
     ["Cozinha", "Dormitório casal", "Painel de TV"]
   );
   assert.deepEqual(quoteRooms([]), []);
+});
+
+test("PDF por ambiente: filtro recalcula subtotal, desconto proporcional e total", () => {
+  const items = [
+    { id: "a", included: true, total: 1000 },
+    { id: "b", included: true, total: 3000 },
+    { id: "c", included: false, total: 5000 },
+  ];
+  const totals = { subtotal: 4000, discount: 400, total: 3600 };
+  const all = selectPdfItems(items, totals);
+  assert.deepEqual(all.items.map((i) => i.id), ["a", "b"]);
+  assert.deepEqual([all.subtotal, all.discount, all.total, all.partial], [4000, 400, 3600, false]);
+  const same = selectPdfItems(items, totals, ["a", "b"]);
+  assert.deepEqual([same.subtotal, same.discount, same.total, same.partial], [4000, 400, 3600, false]);
+  const selected = selectPdfItems(items, totals, ["b"]);
+  assert.deepEqual(selected.items.map((i) => i.id), ["b"]);
+  assert.deepEqual([selected.subtotal, selected.discount, selected.total, selected.partial], [3000, 300, 2700, true]);
+  const rounded = selectPdfItems(
+    [
+      { id: "a", included: true, total: 100 },
+      { id: "b", included: true, total: 200 },
+      { id: "c", included: true, total: 300 },
+    ],
+    { subtotal: 600, discount: 50, total: 550 },
+    ["a"]
+  );
+  assert.deepEqual([rounded.subtotal, rounded.discount, rounded.total], [100, 8.33, 91.67]);
+});
+
+test("PDF por ambiente: item inválido ou fora do orçamento é recusado", () => {
+  const items = [
+    { id: "a", included: true, total: 1000 },
+    { id: "b", included: false, total: 3000 },
+  ];
+  const totals = { subtotal: 1000, discount: 0, total: 1000 };
+  assert.throws(() => selectPdfItems(items, totals, ["b"]), /fora do orçamento/);
+  assert.throws(() => selectPdfItems(items, totals, ["x"]), /inválido/);
 });
 
 test("modelo da loja: códigos de ambiente, rótulos das OBS e acabamentos no cálculo", () => {
