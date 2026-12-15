@@ -21,13 +21,16 @@ import { ProductPicker } from "@/features/stock/product-picker";
 import { LabelPhotoDialog, ProjectPicker, RoomInput, roomSuggestions, SUPPLY_TYPES } from "@/features/requisitions/requisition-parts";
 import { useAuth } from "@/hooks/use-auth";
 import { formatDate } from "@/lib/utils";
-import { apiDownload, apiGet, apiPatch, apiPost, apiUpload } from "@/services/api";
+import { apiDownload, apiGet, apiPatch, apiPost, apiPostForm, apiUpload } from "@/services/api";
 import type { Paginated, Product, Requisition, RequisitionLabelSuggestion, RequisitionPriority, RequisitionProjectOption, RequisitionStatus, Unit } from "@/types";
 
 type Indicators = { open: number; inReview: number; waitingMaterial: number; released: number; inCutting: number; inspection: number; completed: number; overdue: number };
 // length = comprimento, width = largura, thickness = espessura
 type PieceForm = { room: string; supplyType: string; description: string; material: string; product: Pick<Product, "id" | "name" | "code" | "unit"> | null; thickness: string; length: string; width: string; quantity: string; unit: Unit; edgeFinish: string; note: string; observation: string; pieceCode: string; moduleRef: string; cutPlanRef: string; labelPhotoId: string | null };
 type AttachmentForm = { name: string; url: string; mimeType?: string; size?: number };
+/** Prévia da lista de compras lida no backend: nada é gravado antes da conferência. */
+type ShoppingRow = { description: string; supplyType: string; quantity: number; unit: Unit; material: string | null; length: number | null; width: number | null; thickness: number | null; edgeFinish: string | null; room: string | null; note: string | null; observation: string | null; raw: string; page: number; line: number; warnings: string[] };
+type ShoppingPreview = { items: ShoppingRow[]; warnings: string[]; groups: string[]; lines: number; fileName: string };
 const emptyPiece = (): PieceForm => ({ room: "", supplyType: "INSUMO", description: "", material: "", product: null, thickness: "", length: "", width: "", quantity: "1", unit: "UNIT", edgeFinish: "", note: "", observation: "", pieceCode: "", moduleRef: "", cutPlanRef: "", labelPhotoId: null });
 const statuses: { value: string; label: string }[] = [{ value: "ALL", label: "Todos os status" }, { value: "DRAFT", label: "Rascunho" }, { value: "REQUESTED", label: "Solicitada" }, { value: "IN_REVIEW", label: "Em análise" }, { value: "WAITING_MATERIAL", label: "Aguardando material" }, { value: "RELEASED", label: "Liberada" }, { value: "IN_CUTTING", label: "Em corte" }, { value: "INSPECTION", label: "Conferência" }, { value: "COMPLETED", label: "Concluída" }, { value: "CANCELLED", label: "Cancelada" }];
 const priorities: { value: RequisitionPriority; label: string }[] = [{ value: "LOW", label: "Baixa" }, { value: "NORMAL", label: "Normal" }, { value: "HIGH", label: "Alta" }, { value: "URGENT", label: "Urgente" }];
@@ -48,6 +51,8 @@ export function RequisitionsPage() {
   const [sector, setSector] = useState(""); const [clientName, setClientName] = useState(""); const [projectReference, setProjectReference] = useState(""); const [priority, setPriority] = useState<RequisitionPriority>("NORMAL"); const [orderedAt, setOrderedAt] = useState(todayField); const [neededAt, setNeededAt] = useState(""); const [note, setNote] = useState("");
   // obra: projeto cadastrado (os ambientes dele aparecem no campo Ambiente)
   const [project, setProject] = useState<RequisitionProjectOption | null>(null); const [labelFor, setLabelFor] = useState<number | null>(null);
+  // lista de compras em PDF: prévia obrigatória antes de virar requisição
+  const [importOpen, setImportOpen] = useState(false); const [importFile, setImportFile] = useState<File | null>(null); const [preview, setPreview] = useState<ShoppingPreview | null>(null); const [reading, setReading] = useState(false); const [importProject, setImportProject] = useState<RequisitionProjectOption | null>(null);
   const rooms = project?.rooms.map((r) => r.name) ?? [];
 
   const query = useQuery({ queryKey: ["requisitions", page, search, status, priorityFilter, sort, myOnly, kindFilter], queryFn: () => apiGet<Paginated<Requisition[]>>("/requisitions", { page, perPage: 15, kind: kindFilter === "ALL" ? undefined : kindFilter, search: search || undefined, status: status === "ALL" ? undefined : status, priority: priorityFilter === "ALL" ? undefined : priorityFilter, sort, my: myOnly ? "true" : undefined }) });
@@ -129,11 +134,42 @@ export function RequisitionsPage() {
       if (attachmentInputRef.current) attachmentInputRef.current.value = "";
     }
   };
+  const readShoppingList = async () => {
+    if (!importFile) return toast.error("Escolha o PDF da lista de compras");
+    setReading(true);
+    try {
+      const fd = new FormData(); fd.append("file", importFile);
+      const r = await apiPostForm<{ data: ShoppingPreview }>("/requisitions/shopping-list/preview", fd);
+      setPreview(r.data);
+      if (!r.data.items.length) toast.error("Nenhum item foi reconhecido. Confira o PDF e preencha a requisição à mão.");
+      else toast.success(`${r.data.items.length} item(ns) lido(s). Confira e corrija antes de salvar.`);
+    } catch (error) { toast.error((error as Error).message || "Não foi possível ler o PDF"); }
+    finally { setReading(false); }
+  };
+  const patchRow = (index: number, patch: Partial<ShoppingRow>) => setPreview((cur) => cur ? { ...cur, items: cur.items.map((row, i) => i === index ? { ...row, ...patch } : row) } : cur);
+  const applyShoppingList = () => {
+    if (!preview?.items.length) return toast.error("Leia a lista e confira os itens primeiro");
+    const rows = preview.items.filter((row) => row.description.trim().length >= 2);
+    if (!rows.length) return toast.error("Corrija a descrição dos itens antes de continuar");
+    resetForm();
+    setFormKind("INSUMOS");
+    setPieces(rows.map((row) => ({
+      ...emptyPiece(), room: row.room ?? "", supplyType: SUPPLY_TYPES.some((t) => t.value === row.supplyType) ? row.supplyType : "INSUMO",
+      description: row.description, material: row.material ?? "", quantity: String(row.quantity), unit: units.some((u) => u.value === row.unit) ? row.unit : "UNIT",
+      length: row.length == null ? "" : String(row.length), width: row.width == null ? "" : String(row.width), thickness: row.thickness == null ? "" : String(row.thickness),
+      edgeFinish: row.edgeFinish ?? "", observation: row.observation ?? "", note: row.note ?? "",
+    })));
+    chooseProject(importProject);
+    setNote(`Lista de compras importada${preview.fileName ? ` (${preview.fileName})` : ""}. Itens conferidos na prévia antes de salvar.`);
+    setImportOpen(false); setPreview(null); setImportFile(null); setImportProject(null);
+    setDialogOpen(true);
+    toast.info("Itens na requisição. Confira e salve para gravar.");
+  };
   const rows = query.data?.data ?? []; const metrics = indicators.data?.data;
   const boardColumns: { status: RequisitionStatus; label: string }[] = [{ status: "RELEASED", label: "Liberadas" }, { status: "IN_CUTTING", label: "Em corte" }, { status: "INSPECTION", label: "Conferência" }, { status: "COMPLETED", label: "Concluídas" }];
 
   return <div className="space-y-6">
-    <PageHeader title="Requisições" description="Peças para o corte na fábrica e insumos pedidos ao almoxarifado."><Button variant="outline" title="PDF com as requisições em aberto, quantas couberem por folha" onClick={() => apiDownload("/requisitions/print", "requisicoes-em-aberto.pdf").catch((e) => toast.error((e as Error).message))}><Printer className="h-4 w-4" />Imprimir em aberto</Button>{can("requisitions.create") && <Button variant="outline" onClick={() => { resetForm(); setFormKind("INSUMOS"); setDialogOpen(true); }}><Plus className="h-4 w-4" />Requisição de insumos</Button>}{can("requisitions.create") && <Button onClick={() => { resetForm(); setFormKind("PECAS"); setDialogOpen(true); }}><Plus className="h-4 w-4" />Requisição de peças</Button>}</PageHeader>
+    <PageHeader title="Requisições" description="Peças para o corte na fábrica e insumos pedidos ao almoxarifado.">{can("requisitions.create") && <Button variant="outline" onClick={() => { setPreview(null); setImportFile(null); setImportOpen(true); }}><FileText className="h-4 w-4" />Importar lista de compras</Button>}<Button variant="outline" title="PDF com as requisições em aberto, quantas couberem por folha" onClick={() => apiDownload("/requisitions/print", "requisicoes-em-aberto.pdf").catch((e) => toast.error((e as Error).message))}><Printer className="h-4 w-4" />Imprimir em aberto</Button>{can("requisitions.create") && <Button variant="outline" onClick={() => { resetForm(); setFormKind("INSUMOS"); setDialogOpen(true); }}><Plus className="h-4 w-4" />Requisição de insumos</Button>}{can("requisitions.create") && <Button onClick={() => { resetForm(); setFormKind("PECAS"); setDialogOpen(true); }}><Plus className="h-4 w-4" />Requisição de peças</Button>}</PageHeader>
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8">
       <KpiCard title="Abertas" value={metrics?.open ?? 0} icon={ClipboardList} />
       <KpiCard title="Em análise" value={metrics?.inReview ?? 0} icon={Search} />
@@ -206,6 +242,33 @@ export function RequisitionsPage() {
         {attachments.map((attachment, index) => <div key={`${attachment.url}-${index}`} className="flex items-center gap-3 rounded-md border p-3"><FileText className="h-5 w-5 shrink-0 text-muted-foreground" /><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{attachment.name}</p>{attachment.size != null && <p className="text-xs text-muted-foreground">{(attachment.size / 1024 / 1024).toFixed(2)} MB</p>}</div><Button type="button" size="icon" variant="ghost" aria-label={`Remover ${attachment.name}`} onClick={() => setAttachments((current) => current.filter((_, i) => i !== index))}><Trash2 className="h-4 w-4" /></Button></div>)}
       </div>
       <DialogFooter>{editing && editing.status !== "DRAFT" ? <Button disabled={create.isPending} onClick={() => submit(false)}>{create.isPending && <Loader2 className="h-4 w-4 animate-spin" />}Salvar alterações</Button> : <><Button variant="outline" disabled={create.isPending} onClick={() => submit(false)}>Salvar rascunho</Button><Button disabled={create.isPending} onClick={() => submit(true)}>{create.isPending && <Loader2 className="h-4 w-4 animate-spin" />}{editing ? "Salvar e enviar" : "Criar e enviar"}</Button></>}</DialogFooter></DialogContent></Dialog>
+    <Dialog open={importOpen} onOpenChange={(open) => { setImportOpen(open); if (!open) { setPreview(null); setImportFile(null); } }}>
+      <DialogContent className="max-h-[92vh] max-w-6xl overflow-y-auto">
+        <DialogHeader><DialogTitle>Importar lista de compras (PDF)</DialogTitle></DialogHeader>
+        <p className="text-xs text-muted-foreground">O PDF é lido no servidor e vira uma prévia. As colunas podem sair desalinhadas: confira e corrija cada linha antes de continuar. Nada é gravado nesta etapa.</p>
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="space-y-1"><Label>Obra da requisição</Label><ProjectPicker value={importProject} onChange={setImportProject} /></div>
+          <div className="space-y-1"><Label>PDF da lista de compras</Label><div className="flex gap-2"><Input type="file" accept="application/pdf,.pdf" onChange={(e) => { setImportFile(e.target.files?.[0] ?? null); setPreview(null); }} /><Button variant="outline" disabled={reading || !importFile} onClick={() => void readShoppingList()}>{reading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}Ler PDF</Button></div></div>
+        </div>
+        {preview && <>
+          <p className="text-sm font-medium">{preview.items.length} item(ns) reconhecido(s){preview.groups.length ? ` · grupos: ${preview.groups.join(", ")}` : ""}</p>
+          {!!preview.warnings.length && <div className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">{preview.warnings.join(" ")}</div>}
+          <div className="max-h-[45vh] overflow-y-auto rounded-md border">
+            <Table><TableHeader><TableRow><TableHead>Descrição (como veio)</TableHead><TableHead>Tipo</TableHead><TableHead>Qtd</TableHead><TableHead>Un</TableHead><TableHead>C × L × E (mm)</TableHead><TableHead>Material</TableHead><TableHead>Avisos</TableHead></TableRow></TableHeader>
+              <TableBody>{preview.items.map((row, index) => <TableRow key={`${row.page}-${row.line}`} className={row.warnings.length ? "bg-warning/5" : ""}>
+                <TableCell className="min-w-[220px]"><Input className="h-8" value={row.description} onChange={(e) => patchRow(index, { description: e.target.value })} /><span className="text-[10px] text-muted-foreground" title={row.raw}>pág. {row.page} · {row.raw.slice(0, 60)}</span></TableCell>
+                <TableCell><Select value={row.supplyType} onValueChange={(v) => patchRow(index, { supplyType: v })}><SelectTrigger className="h-8 w-32"><SelectValue /></SelectTrigger><SelectContent>{SUPPLY_TYPES.map((t) => <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>)}</SelectContent></Select></TableCell>
+                <TableCell><Input className="h-8 w-20" type="number" min="1" step="1" value={row.quantity} onChange={(e) => patchRow(index, { quantity: Number(e.target.value) })} /></TableCell>
+                <TableCell><Select value={row.unit} onValueChange={(v) => patchRow(index, { unit: v as Unit })}><SelectTrigger className="h-8 w-24"><SelectValue /></SelectTrigger><SelectContent>{units.map((u) => <SelectItem key={u.value} value={u.value}>{u.label}</SelectItem>)}</SelectContent></Select></TableCell>
+                <TableCell><div className="flex gap-1">{(["length", "width", "thickness"] as const).map((k) => <Input key={k} className="h-8 w-16" type="number" step="any" aria-label={k} value={row[k] ?? ""} onChange={(e) => patchRow(index, { [k]: e.target.value === "" ? null : Number(e.target.value) })} />)}</div></TableCell>
+                <TableCell><Input className="h-8 w-28" value={row.material ?? ""} onChange={(e) => patchRow(index, { material: e.target.value || null })} /></TableCell>
+                <TableCell className="text-xs text-warning">{row.warnings.join(" ") || "—"}</TableCell>
+              </TableRow>)}</TableBody></Table>
+          </div>
+        </>}
+        <DialogFooter><Button variant="outline" onClick={() => setImportOpen(false)}>Cancelar</Button><Button disabled={!preview?.items.length} onClick={applyShoppingList}>Conferido — levar para a requisição</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
     <LabelPhotoDialog open={labelFor !== null} onOpenChange={(open) => { if (!open) setLabelFor(null); }} onUse={(r) => { if (labelFor !== null) applyLabel(labelFor, r); setLabelFor(null); }} />
     <ProductPicker open={pickerIndex !== null} onOpenChange={(open) => { if (!open) setPickerIndex(null); }} onSelect={(product) => { if (pickerIndex !== null) patchPiece(pickerIndex, { product, material: pieces[pickerIndex].material || product.name, unit: product.unit, ...(supply ? { description: pieces[pickerIndex].description || product.name } : {}) }); setPickerIndex(null); }} />
   </div>;

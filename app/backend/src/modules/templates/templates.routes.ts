@@ -658,7 +658,7 @@ router.post(
         action: "CONTRACT_GENERATED",
         entity: "ProjectDocument",
         entityId: doc.id,
-        details: { templateId: t.id, clientId: ctx.meta.clientId, quoteId: order?.quoteId ?? null, total: ctx.meta.total, totalSource: ctx.meta.totalSource, edited: !!input.doc, replaces: previous?.id ?? null, version: doc.version },
+        details: { templateId: t.id, clientId: ctx.meta.clientId, quoteId: order?.quoteId ?? null, number: doc.number, total: ctx.meta.total, totalSource: ctx.meta.totalSource, edited: !!input.doc, replaces: previous?.id ?? null, version: doc.version },
       },
     });
 

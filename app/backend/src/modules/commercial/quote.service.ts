@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../prisma";
-import { nextQuoteSequence } from "../templates/contract-number";
+import { nextQuoteSequence, setNextQuoteNumber } from "../templates/contract-number";
 import { brl } from "../templates/contract.service";
 import { normalizePricing, paymentText, type PaymentMethod, type PricingConfig, type QuoteCalc } from "./quote.rules";
 import { quoteModelPdf } from "./quote.pdf";
@@ -70,6 +70,8 @@ export function serializeQuote(q: QuoteRow) {
       modelo: i.modelo,
       quantity: n(i.quantity),
       unitCost: n(i.unitCost),
+      errorMarginPercent: i.errorMarginPercent == null ? null : n(i.errorMarginPercent),
+      laborPercent: i.laborPercent == null ? null : n(i.laborPercent),
       unitPrice: n(i.unitPrice),
       total: n(i.total),
       special: i.special,
@@ -78,6 +80,8 @@ export function serializeQuote(q: QuoteRow) {
     commissions: q.commissions.map((c) => ({ id: c.id, userId: c.userId, referrerId: c.referrerId, name: c.name, role: c.role, percent: n(c.percent), amount: n(c.amount) })),
     referrer: q.referrer,
     costTotal: n(q.costTotal),
+    errorMarginTotal: n(q.errorMarginTotal),
+    laborTotal: n(q.laborTotal),
     markup: n(q.markup),
     commissionPercent: n(q.commissionPercent),
     subtotal: n(q.subtotal),
@@ -128,6 +132,8 @@ export function calcToData(c: QuoteCalc) {
   const D = (v: number) => new Prisma.Decimal(v.toFixed(2));
   return {
     costTotal: D(c.costTotal),
+    errorMarginTotal: D(c.errorMarginTotal),
+    laborTotal: D(c.laborTotal),
     markup: new Prisma.Decimal(c.markup.toFixed(4)),
     commissionPercent: D(c.commissionPercent),
     subtotal: D(c.subtotal),
@@ -165,6 +171,8 @@ export function calcToData(c: QuoteCalc) {
         modelo: i.modelo,
         quantity: new Prisma.Decimal(i.quantity.toFixed(3)),
         unitCost: D(i.unitCost),
+        errorMarginPercent: i.errorMarginPercent > 0 ? new Prisma.Decimal(i.errorMarginPercent.toFixed(2)) : null,
+        laborPercent: i.laborPercent > 0 ? new Prisma.Decimal(i.laborPercent.toFixed(2)) : null,
         unitPrice: D(i.unitPrice),
         total: D(i.total),
         special: i.special,
@@ -182,7 +190,10 @@ export function calcToData(c: QuoteCalc) {
  * orçamento com -A1). Sequência própria, separada da dos contratos.
  */
 export async function nextQuoteNumber(_organizationId: string) {
-  return `ORC-${String(await nextQuoteSequence()).padStart(5, "0")}`;
+  const n = await nextQuoteSequence();
+  // avança o piso agora: um rascunho excluído (hard delete) não devolve o número
+  await setNextQuoteNumber(n + 1);
+  return `ORC-${String(n).padStart(5, "0")}`;
 }
 
 
