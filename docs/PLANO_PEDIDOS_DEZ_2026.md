@@ -72,3 +72,14 @@ Fora do sistema: reunião pendente (ela só pode pela manhã); entrega do notebo
 3. Etapa 3 assim que o `3274acb` estiver publicado.
 4. Etapa 6.
 5. Etapa 5 depois da resposta sobre "fora do estado".
+
+## 5. Respostas de 15/12/2026 e o que foi feito
+
+| Pergunta | Resposta | Feito |
+|---|---|---|
+| Fora do estado | Não muda nada por enquanto: só a opção | Marcação "Obra fora do estado" no orçamento (migration `20261215120000_orcamento_fora_do_estado`) |
+| Margem de erro | Uma margem de erro só | Campo "Margem de erro do projeto (%)" aplicado a todos os ambientes; saiu o campo por ambiente |
+| Métricas | Reunir métricas importantes da empresa, mensal ou anual | Financeiro → Indicadores da empresa (vendas, orçamentos, financeiro, operação, comparação com o período anterior) |
+| Relatório financeiro | O relatório financeiro do sistema | Botão "Relatório financeiro (PDF)" nos indicadores: resumo, contas em aberto, caixa por mês, DRE, categorias e vendas por consultor |
+
+Commit `e4b01af` na `development`. Falta: aplicar a migration, publicar e mostrar à Jéssica; etapas 2 (boleto mais à mão) e 6 (instalar no celular) continuam.
