@@ -2147,6 +2147,8 @@ model CommercialQuote {
   cancelReason   String?
   // venda futura: entrega bem depois do prazo normal (fim de obra, entrega do imóvel)
   futureSale        Boolean   @default(false)
+  /// obra fora do estado: por enquanto só a marcação (não muda preço nem prazo)
+  outOfState        Boolean   @default(false)
   futureReleaseDate DateTime?
   // gerado/atualizado automaticamente a partir de uma importação do Promob
   promobImportId    String?

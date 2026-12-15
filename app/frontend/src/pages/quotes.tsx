@@ -86,6 +86,7 @@ type Quote = {
   cancelReason?: string | null;
   futureSale?: boolean;
   futureReleaseDate?: string | null;
+  outOfState?: boolean;
 };
 type FinanceEntry = { id: string; type: "RECEITA" | "DESPESA"; category: string; amount: number; dueDate: string; status: string; description: string | null };
 type PlannedEntry = { type: "RECEITA" | "DESPESA"; category: string; amount: number; dueDay: string; description: string; follows?: number; commission?: number };
@@ -290,6 +291,8 @@ type Form = {
   notes: string;
   futureSale: boolean;
   futureReleaseDate: string;
+  /** obra fora do estado (só a marcação, por enquanto) */
+  outOfState: boolean;
   /** pagamento em mais de uma forma (PIX + cartão + boleto…) */
   splitPayment: boolean;
   parts: PartForm[];
@@ -324,6 +327,7 @@ function fromQuote(q: Quote): Form {
     validUntil: q.validUntil ? q.validUntil.slice(0, 10) : "",
     notes: q.notes ?? "",
     futureSale: Boolean(q.futureSale),
+    outOfState: Boolean(q.outOfState),
     futureReleaseDate: q.futureReleaseDate ? q.futureReleaseDate.slice(0, 10) : "",
     splitPayment: !!q.payment.parts?.length,
     parts: partsFromSaved(q.payment.parts),
@@ -354,6 +358,7 @@ function fromLeftOut(q: Quote): Form {
     validUntil: "",
     futureSale: false,
     futureReleaseDate: "",
+    outOfState: false,
     splitPayment: false,
     parts: [],
   };
@@ -364,6 +369,10 @@ const isFilledItem = (i: ItemForm) => !!i.room.trim() || !!i.description.trim() 
 
 const itemPayload = (i: ItemForm) => ({ room: i.room.trim() || null, description: i.description.trim() || i.room.trim() || "Item", quantity: parse(i.quantity) || 1, unitCost: parse(i.unitCost), errorMarginPercent: parse(i.errorMarginPercent) || null, laborPercent: parse(i.laborPercent) || null, special: i.special, included: i.included, corpo: i.corpo.trim() || null, porta: i.porta.trim() || null, puxador: i.puxador.trim() || null, complemento: i.complemento.trim() || null, modelo: i.modelo.trim() || null });
 
+/** Margem de erro é uma só para o projeto: vale a primeira preenchida, aplicada a todos os ambientes. */
+const projectMargin = (items: ItemForm[]) => items.find((i) => i.errorMarginPercent.trim())?.errorMarginPercent ?? "";
+const withProjectMargin = (items: ItemForm[]) => { const m = projectMargin(items); return items.map((i) => ({ ...i, errorMarginPercent: m })); };
+
 function toPayload(f: Form, roleLabel: (role: string) => string, addendumOf?: string | null) {
   return {
     addendumOf: addendumOf || null,
@@ -371,7 +380,7 @@ function toPayload(f: Form, roleLabel: (role: string) => string, addendumOf?: st
     opportunityId: f.opportunityId || null,
     projectId: f.projectId || null,
     referrerId: f.referrerId || null,
-    items: f.items.filter(isFilledItem).map(itemPayload),
+    items: withProjectMargin(f.items).filter(isFilledItem).map(itemPayload),
     markup: parse(f.markup),
     // percentual sem pessoa escolhida ainda conta no preço, com o nome do papel
     commissions: f.commissions.filter((c) => parse(c.percent) > 0).map((c) => ({ userId: c.userId || null, referrerId: c.referrerId || null, name: c.name.trim() || roleLabel(c.role), role: c.role, percent: parse(c.percent) })),
@@ -398,6 +407,7 @@ function toPayload(f: Form, roleLabel: (role: string) => string, addendumOf?: st
     notes: f.notes || null,
     futureSale: f.futureSale,
     futureReleaseDate: f.futureSale && f.futureReleaseDate ? `${f.futureReleaseDate}T12:00:00.000Z` : null,
+    outOfState: f.outOfState,
   };
 }
 
@@ -528,7 +538,7 @@ function QuoteEditor({ quote, source, config }: { quote: Quote | null; source: Q
     [form, config.commissionRoles, quote, params]
   );
   // o cálculo leva todas as linhas da tela, até as em branco: o valor de cada ambiente é lido pela posição
-  const calcItems = useMemo(() => form.items.map(itemPayload), [form.items]);
+  const calcItems = useMemo(() => withProjectMargin(form.items).map(itemPayload), [form.items]);
   const calcBody = useDebounced(
     { items: calcItems, markup: payload.markup, commissions: payload.commissions, discount: payload.discount, discountPercent: payload.discountPercent, targetTotal: payload.targetTotal, freight: payload.freight, freightPercent: payload.freightPercent, taxPercent: payload.taxPercent, otherCosts: payload.otherCosts, payment: payload.payment },
     350
@@ -687,11 +697,10 @@ function QuoteEditor({ quote, source, config }: { quote: Quote | null; source: Q
                       <input type="checkbox" disabled={!canEdit || lastIncluded} checked={it.included} onChange={(e) => upd({ included: e.target.checked })} />
                       {it.included ? "Sai no orçamento" : "Fora do orçamento — não sai no PDF nem conta no total"}
                     </label>
-                    <div className={cn("grid grid-cols-2 gap-2 md:grid-cols-[1.6fr_70px_130px_100px_100px_120px_32px] md:items-end", !it.included && "opacity-60")}>
+                    <div className={cn("grid grid-cols-2 gap-2 md:grid-cols-[1.6fr_70px_130px_100px_120px_32px] md:items-end", !it.included && "opacity-60")}>
                       <Field label="Ambiente"><Input disabled={!canEdit} placeholder="Cozinha" value={it.room} onChange={(e) => upd({ room: e.target.value })} /></Field>
                       <Field label="Qtd"><Input disabled={!canEdit} inputMode="decimal" value={it.quantity} onChange={(e) => upd({ quantity: e.target.value })} /></Field>
                       <Field label="Custo unitário"><Input disabled={!canEdit} inputMode="decimal" placeholder="0,00" value={it.unitCost} onChange={(e) => upd({ unitCost: e.target.value })} /></Field>
-                      <Field label="Margem erro %"><Input disabled={!canEdit} inputMode="decimal" placeholder="0" value={it.errorMarginPercent} onChange={(e) => upd({ errorMarginPercent: e.target.value })} /></Field>
                       <Field label="Mão de obra %"><Input disabled={!canEdit} inputMode="decimal" placeholder="0" value={it.laborPercent} onChange={(e) => upd({ laborPercent: e.target.value })} /></Field>
                       <div className="pb-2 text-right">
                         <p className="text-xs text-muted-foreground">Venda</p>
@@ -755,6 +764,7 @@ function QuoteEditor({ quote, source, config }: { quote: Quote | null; source: Q
                     </Select>
                   </div>
                 </Field>
+                <Field label="Margem de erro do projeto (%)"><Input disabled={!canEdit} inputMode="decimal" placeholder="0" value={projectMargin(form.items)} onChange={(e) => { const v = e.target.value; setForm((f) => ({ ...f, items: f.items.map((i) => ({ ...i, errorMarginPercent: v })) })); }} /></Field>
                 <Field label="Frete (%)"><Input disabled={!canEdit} inputMode="decimal" placeholder="2" value={form.freightPercent} onChange={(e) => set("freightPercent", e.target.value)} /></Field>
                 <Field label="Imposto (%)"><Input disabled={!canEdit} inputMode="decimal" placeholder="6" value={form.taxPercent} onChange={(e) => set("taxPercent", e.target.value)} /></Field>
                 <Field label="Frete extra (R$)"><Input disabled={!canEdit} inputMode="decimal" placeholder="0,00" value={form.freight} onChange={(e) => set("freight", e.target.value)} /></Field>
@@ -948,6 +958,10 @@ function QuoteEditor({ quote, source, config }: { quote: Quote | null; source: Q
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" disabled={!canEdit} checked={form.futureSale} onChange={(e) => set("futureSale", e.target.checked)} />
                   Venda futura (entrega depois do prazo normal: fim de obra, entrega do imóvel)
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" disabled={!canEdit} checked={form.outOfState} onChange={(e) => set("outOfState", e.target.checked)} />
+                  Obra fora do estado
                 </label>
                 {form.futureSale && (
                   <Field label="Previsão de liberação para produção">

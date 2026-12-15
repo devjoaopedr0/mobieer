@@ -47,6 +47,7 @@ export function serializeQuote(q: QuoteRow) {
     approvedAt: q.approvedAt,
     kind: q.kind,
     futureSale: q.futureSale,
+    outOfState: q.outOfState,
     futureReleaseDate: q.futureReleaseDate,
     parentId: q.parentId,
     competenceDate: q.competenceDate,
