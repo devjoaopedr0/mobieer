@@ -16,7 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "@/components/ui/states";
 import { apiDelete, apiDownload, apiGet, apiOpen, apiPatch, apiPost, apiPostForm } from "@/services/api";
-import { BoletoReader } from "@/components/boleto-reader";
+import { BoletoReader, BoletoImportButton } from "@/components/boleto-reader";
 import { PurchasesSummary, ReceiptReader } from "@/components/receipt-reader";
 import { InvoiceItems, type InvoiceItem } from "@/components/invoice-items";
 import { errorMessage } from "@/lib/errors";
@@ -193,6 +193,7 @@ export function FinanceDocuments() {
               <ScanBarcode className="h-4 w-4" /> Ler boleto
             </Button>
           )}
+          {podeGerenciar && <BoletoImportButton onCreated={recarregar} />}
           {podeGerenciar && (
             <Button variant="outline" onClick={() => setRecibo(true)}>
               <ScanBarcode className="h-4 w-4" /> Ler NF, recibo ou cupom

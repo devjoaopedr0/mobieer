@@ -19,10 +19,12 @@ import { crewCost } from "../finance/costs.routes";
 import { costPerDay } from "../finance/costs.rules";
 import { holidaysForYear } from "../hr/holidays.service";
 import { fortalezaMonthStart, fortalezaToday } from "../store/store.service";
+import indicatorsRoutes from "./indicators.routes";
 import { breakEven, cashflowAhead, contractTotals, dailyAccumulated, dueSummary, type DueRow, type SignedContract } from "./overview.rules";
 
 const router = Router();
 router.use(authenticate);
+router.use("/indicators", indicatorsRoutes);
 
 const num = (v: unknown) => Number(v ?? 0);
 const todayDay = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Fortaleza" });

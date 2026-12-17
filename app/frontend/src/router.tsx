@@ -55,6 +55,7 @@ const FactoryBoardPage = lazy(() => import("@/pages/production-items").then((m) 
 const PieceRouteConfigPage = lazy(() => import("@/pages/piece-route-config").then((m) => ({ default: m.PieceRouteConfigPage })));
 const HrPage = lazy(() => import("@/pages/hr").then((m) => ({ default: m.HrPage })));
 const MyTimeClockPage = lazy(() => import("@/pages/meu-ponto").then((m) => ({ default: m.MyTimeClockPage })));
+const InstallPage = lazy(() => import("@/pages/install").then((m) => ({ default: m.InstallPage })));
 const CommercialPage = lazy(() => import("@/pages/commercial").then((m) => ({ default: m.CommercialPage })));
 const ClientsCentralPage = lazy(() => import("@/pages/clients-central").then((m) => ({ default: m.ClientsCentralPage })));
 const ClientDetailPage = lazy(() => import("@/pages/client-detail").then((m) => ({ default: m.ClientDetailPage })));
@@ -66,6 +67,7 @@ const ConfirmVisitPage = lazy(() => import("@/pages/confirm-visit").then((m) => 
 const PortalSignupPage = lazy(() => import("@/pages/portal/signup").then((m) => ({ default: m.PortalSignupPage })));
 const PortalBriefingPage = lazy(() => import("@/pages/portal/briefing").then((m) => ({ default: m.PortalBriefingPage })));
 const FinancePage = lazy(() => import("@/pages/finance").then((m) => ({ default: m.FinancePage })));
+const IndicatorsPage = lazy(() => import("@/pages/indicators").then((m) => ({ default: m.IndicatorsPage })));
 const BreakEvenPage = lazy(() => import("@/pages/break-even").then((m) => ({ default: m.BreakEvenPage })));
 const FinancePlannerPage = lazy(() => import("@/pages/finance-planner").then((m) => ({ default: m.FinancePlannerPage })));
 const FiscalPage = lazy(() => import("@/pages/fiscal").then((m) => ({ default: m.FiscalPage })));
@@ -163,6 +165,7 @@ export const router = createBrowserRouter([
           { path: "/alertas", element: <PermissionGate permission="stock.read"><AlertsPage /></PermissionGate> },
           { path: "/rh", element: <PermissionGate permission="hr.read"><HrPage /></PermissionGate> },
           { path: "/meu-ponto", element: <PermissionGate permission="hr.timeclock.self"><MyTimeClockPage /></PermissionGate> },
+          { path: "/instalar", element: <LazyBoundary><InstallPage /></LazyBoundary> },
           { path: "/comercial", element: <PermissionGate permission="commercial.read"><CommercialPage /></PermissionGate> },
           { path: "/clientes", element: <PermissionGate permission="commercial.read"><ClientsCentralPage /></PermissionGate> },
           { path: "/clientes/:id", element: <PermissionGate permission="commercial.read"><ClientDetailPage /></PermissionGate> },
@@ -170,6 +173,7 @@ export const router = createBrowserRouter([
           { path: "/financeiro", element: <PermissionGate permission="finance.read"><FinancePage /></PermissionGate> },
           { path: "/financeiro/planner", element: <PermissionGate permission="finance.read"><FinancePlannerPage /></PermissionGate> },
           { path: "/financeiro/ponto-de-equilibrio", element: <PermissionGate permission="finance.read"><BreakEvenPage /></PermissionGate> },
+          { path: "/financeiro/indicadores", element: <PermissionGate permission="finance.read"><IndicatorsPage /></PermissionGate> },
           { path: "/notas-fiscais", element: <PermissionGate permission="finance.read"><FiscalPage /></PermissionGate> },
           { path: "/relatorios", element: <ReportsPage /> },
           { path: "/usuarios", element: <PermissionGate permission="users.read"><UsersPage /></PermissionGate> },

@@ -1,9 +1,12 @@
 /**
  * Orçamento — formação do preço, comissões, financeira e pontuação.
  *
- * O custo de cada ambiente já inclui tudo (peças e mão de obra/montagem). Sobre
- * ele entra o mark-up; a comissão é acrescentada à parte, "por dentro": o preço
- * é inflado para que, pagas as comissões, sobre exatamente custo × mark-up.
+ * O custo de cada ambiente é lançado SEM mão de obra (peças/insumos). Sobre ele
+ * entram, opcionalmente, a margem de erro e a mão de obra (dois percentuais por
+ * ambiente, com padrão da loja); depois vem o mark-up. A comissão é acrescentada
+ * à parte, "por dentro": o preço é inflado para que, pagas as comissões, sobre
+ * exatamente custo × mark-up. Os totais de margem de erro e mão de obra voltam
+ * no resultado da venda, sem voltar a engordar o custo.
  *
  * A pontuação é o mark-up que a venda realmente entrega depois de desconto,
  * taxa da financeira, comissões, frete e demais custos — na mesma escala do
@@ -61,6 +64,9 @@ export type PricingConfig = {
   /** valor de referência da planilha da loja: frete e imposto em % do preço, somados como a comissão */
   defaultFreightPercent: number;
   defaultTaxPercent: number;
+  /** % padrão da loja, por ambiente, aplicados sobre o custo antes do mark-up */
+  defaultErrorMarginPercent: number;
+  defaultLaborPercent: number;
   minScore: number;
   validityDays: number;
   commissionRoles: CommissionRole[];
@@ -119,6 +125,8 @@ export const DEFAULT_PRICING: PricingConfig = {
   defaultMarkup: 1.67, // custo R$ 600 → venda R$ 1.000
   defaultFreightPercent: 2,
   defaultTaxPercent: 6,
+  defaultErrorMarginPercent: 0,
+  defaultLaborPercent: 0,
   // mark-up efetivo (o que sobra sobre o custo): de 2 para cima fecha direto, abaixo precisa de liberação
   minScore: 2,
   validityDays: 10,
@@ -155,6 +163,9 @@ export type QuoteItemInput = {
   description: string;
   quantity?: number;
   unitCost: number;
+  /** % de margem de erro e de mão de obra do ambiente; sem valor, usa o padrão da loja */
+  errorMarginPercent?: number | null;
+  laborPercent?: number | null;
   special?: boolean | null;
   /** sai no orçamento (padrão sim): desmarcado fica guardado, com o preço calculado, mas fora do total e do PDF */
   included?: boolean | null;
@@ -268,7 +279,13 @@ export function computeQuote(input: QuoteInput, config: PricingConfig) {
     const quantity = it.quantity && it.quantity > 0 ? it.quantity : 1;
     const cost = r2(pos(it.unitCost) * quantity);
     const special = isSpecialItem(it, specialCfg.keywords);
-    const total = r2(cost * (special ? specialGross : gross));
+    const errorMarginPercent = r2(pos(it.errorMarginPercent == null ? config.defaultErrorMarginPercent : it.errorMarginPercent));
+    const laborPercent = r2(pos(it.laborPercent == null ? config.defaultLaborPercent : it.laborPercent));
+    // a mão de obra entra primeiro; a margem de erro incide sobre custo + mão de obra
+    const laborCost = r2((cost * laborPercent) / 100);
+    const errorMarginCost = r2(((cost + laborCost) * errorMarginPercent) / 100);
+    const pricedCost = r2(cost + laborCost + errorMarginCost);
+    const total = r2(pricedCost * (special ? specialGross : gross));
     const finish = (k: (typeof FINISH_FIELDS)[number]) => it[k]?.trim() || null;
     return {
       room: it.room?.trim() || null,
@@ -281,6 +298,12 @@ export function computeQuote(input: QuoteInput, config: PricingConfig) {
       quantity,
       unitCost: pos(it.unitCost),
       cost,
+      errorMarginPercent,
+      laborPercent,
+      errorMarginCost,
+      laborCost,
+      /** base efetiva do preço (custo + margem de erro + mão de obra), antes do mark-up */
+      pricedCost,
       unitPrice: r2(total / quantity),
       total,
       special,
@@ -291,6 +314,8 @@ export function computeQuote(input: QuoteInput, config: PricingConfig) {
   const inQuote = items.filter((i) => i.included);
   if (!inQuote.length) throw new QuoteRuleError("Marque pelo menos um ambiente para sair no orçamento");
   const costTotal = r2(inQuote.reduce((s, i) => s + i.cost, 0));
+  const errorMarginTotal = r2(inQuote.reduce((s, i) => s + i.errorMarginCost, 0));
+  const laborTotal = r2(inQuote.reduce((s, i) => s + i.laborCost, 0));
   const subtotal = r2(inQuote.reduce((s, i) => s + i.total, 0));
   // desconto: valor final combinado > percentual > valor em R$
   const targetTotal = pos(input.targetTotal) ? r2(input.targetTotal!) : null;
@@ -348,6 +373,9 @@ export function computeQuote(input: QuoteInput, config: PricingConfig) {
   return {
     items,
     costTotal,
+    /** o que o cliente pagou a mais por margem de erro e mão de obra (já embutido no preço) */
+    errorMarginTotal,
+    laborTotal,
     markup: r4(input.markup),
     commissionPercent,
     subtotal,
@@ -395,6 +423,30 @@ export function computeQuote(input: QuoteInput, config: PricingConfig) {
 }
 
 export type QuoteCalc = ReturnType<typeof computeQuote>;
+
+/**
+ * Ambientes que saem no PDF. É só um filtro de impressão: não mexe no orçamento
+ * salvo nem no valor aceito. Sem filtro, saem todos os ambientes que fazem parte
+ * do orçamento; com filtro, o desconto é repartido na proporção dos selecionados.
+ */
+export function selectPdfItems<T extends { id: string; included?: boolean | null; total: number }>(
+  items: T[],
+  totals: { subtotal: number; discount: number; total: number },
+  itemIds?: string[] | null
+): { items: T[]; subtotal: number; discount: number; total: number; partial: boolean } {
+  const inQuote = items.filter((i) => i.included !== false);
+  const ids = itemIds?.length ? new Set(itemIds) : null;
+  if (ids) {
+    const quoteIds = new Set(inQuote.map((i) => i.id));
+    if ([...ids].some((id) => !quoteIds.has(id))) throw new QuoteRuleError("Ambiente do PDF inválido ou fora do orçamento");
+  }
+  const selected = ids ? inQuote.filter((i) => ids.has(i.id)) : inQuote;
+  if (!selected.length) throw new QuoteRuleError("Marque pelo menos um ambiente para sair no PDF");
+  if (!ids || selected.length === inQuote.length) return { items: selected, ...totals, partial: false };
+  const subtotal = r2(selected.reduce((s, i) => s + i.total, 0));
+  const discount = totals.subtotal > 0 ? Math.min(subtotal, r2((totals.discount * subtotal) / totals.subtotal)) : 0;
+  return { items: selected, subtotal, discount, total: r2(subtotal - discount), partial: true };
+}
 
 /** Cômodos do orçamento, sem repetir e na ordem em que aparecem (item sem cômodo entra pela descrição). */
 export function quoteRooms(items: { room?: string | null; description: string }[]): string[] {
@@ -468,6 +520,9 @@ export function normalizePricing(raw: unknown): PricingConfig {
     // 0 é uma escolha válida aqui
     defaultFreightPercent: typeof o.defaultFreightPercent === "number" && o.defaultFreightPercent >= 0 ? o.defaultFreightPercent : DEFAULT_PRICING.defaultFreightPercent,
     defaultTaxPercent: typeof o.defaultTaxPercent === "number" && o.defaultTaxPercent >= 0 ? o.defaultTaxPercent : DEFAULT_PRICING.defaultTaxPercent,
+    // 0 é uma escolha válida: sem percentual, o campo do ambiente fica vazio
+    defaultErrorMarginPercent: typeof o.defaultErrorMarginPercent === "number" && o.defaultErrorMarginPercent >= 0 && o.defaultErrorMarginPercent <= 100 ? o.defaultErrorMarginPercent : DEFAULT_PRICING.defaultErrorMarginPercent,
+    defaultLaborPercent: typeof o.defaultLaborPercent === "number" && o.defaultLaborPercent >= 0 && o.defaultLaborPercent <= 100 ? o.defaultLaborPercent : DEFAULT_PRICING.defaultLaborPercent,
     minScore: num(o.minScore, DEFAULT_PRICING.minScore),
     validityDays: Math.round(num(o.validityDays, DEFAULT_PRICING.validityDays)),
     commissionRoles: Array.isArray(o.commissionRoles) && o.commissionRoles.length ? o.commissionRoles : DEFAULT_PRICING.commissionRoles,

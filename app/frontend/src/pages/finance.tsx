@@ -2,10 +2,11 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Area, ComposedChart, Bar, BarChart, CartesianGrid, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ArrowDownCircle, ArrowUpCircle, Calculator, CreditCard as CreditCardIcon, Download, Layers, Loader2, Pencil, Plus, Target, Trash2, Upload, Wallet } from "lucide-react";
+import { ArrowDownCircle, ArrowUpCircle, Calculator, CreditCard as CreditCardIcon, Download, Layers, Loader2, Pencil, Plus, ScanBarcode, Target, Trash2, Upload, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { FinanceDocuments } from "@/components/finance-documents";
+import { BoletoReader, BoletoImportButton } from "@/components/boleto-reader";
 import { PayDialog } from "@/components/pay-dialog";
 import { CARD_CATEGORIES, CardInvoiceReader } from "@/components/card-invoice-reader";
 import { FinanceOpenBalances } from "@/components/finance-open-balances";
@@ -62,6 +63,7 @@ type BreakEvenSummary = {
 };
 
 export function FinancePage() {
+  const [boletoRead, setBoletoRead] = useState(false);
   const qc = useQueryClient();
   const { can } = useAuth();
   const canManage = can("finance.manage");
@@ -357,12 +359,17 @@ export function FinancePage() {
     <div className="space-y-6">
       <PayDialog tx={paying} onClose={() => setPaying(null)} onDone={refresh} />
       <PageHeader title="Financeiro" description="Receitas, despesas e contas a pagar/receber.">
-        {canManage && (
-          <Button size="sm" onClick={openNew}>
-            <Plus className="mr-2 h-4 w-4" /> Novo lançamento
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {canManage && <BoletoImportButton onCreated={() => { void qc.invalidateQueries({ queryKey: ["finance"] }); void qc.invalidateQueries({ queryKey: ["finance-docs"] }); }} />}
+          {canManage && <Button size="sm" variant="outline" onClick={() => setBoletoRead(true)}><ScanBarcode className="mr-2 h-4 w-4" /> Ler boleto</Button>}
+          {canManage && (
+            <Button size="sm" onClick={openNew}>
+              <Plus className="mr-2 h-4 w-4" /> Novo lançamento
+            </Button>
+          )}
+        </div>
       </PageHeader>
+      <BoletoReader open={boletoRead} onClose={() => setBoletoRead(false)} onCreated={() => { void qc.invalidateQueries({ queryKey: ["finance"] }); void qc.invalidateQueries({ queryKey: ["finance-docs"] }); }} />
 
       <Tabs defaultValue="resumo">
         <TabsList className="flex-wrap">

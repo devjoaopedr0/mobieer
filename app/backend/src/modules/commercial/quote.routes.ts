@@ -66,6 +66,9 @@ const calcSchema = z.object({
         modelo: text(160),
         quantity: z.coerce.number().positive().max(100000).optional(),
         unitCost: money,
+        // margem de erro e mão de obra do ambiente (% sobre o custo, antes do mark-up)
+        errorMarginPercent: z.coerce.number().min(0).max(100).optional().nullable(),
+        laborPercent: z.coerce.number().min(0).max(100).optional().nullable(),
         // item especial (metalon, vidro…): fica fora da base da comissão; sem a marca, vale a sugestão pelo nome
         special: z.boolean().optional().nullable(),
         // sai no orçamento: desmarcado fica guardado, fora do total, do PDF e do contrato
@@ -95,6 +98,11 @@ const calcSchema = z.object({
   }),
 });
 
+const pdfSelectionSchema = z.object({
+  // lista de itens que saem no PDF; vazio = todos os ambientes do orçamento
+  itemIds: z.array(z.string().trim().min(1)).max(200).optional().nullable(),
+});
+
 const quoteSchema = calcSchema.extend({
   clientId: z.string().min(1, "Escolha o cliente"),
   opportunityId: z.string().optional().nullable(),
@@ -103,6 +111,7 @@ const quoteSchema = calcSchema.extend({
   /** cria um adendo do contrato (orçamento aceito) informado */
   addendumOf: z.string().optional().nullable(),
   futureSale: z.boolean().optional(),
+  outOfState: z.boolean().optional(),
   futureReleaseDate: z.coerce.date().optional().nullable(),
   validUntil: z.coerce.date().optional().nullable(),
   paymentTerms: text(1000),
@@ -220,6 +229,9 @@ router.put(
         defaultMarkup: z.coerce.number().positive().max(20),
         defaultFreightPercent: z.coerce.number().min(0).max(30).optional(),
         defaultTaxPercent: z.coerce.number().min(0).max(30).optional(),
+        // padrão da loja para os percentuais de cada ambiente
+        defaultErrorMarginPercent: z.coerce.number().min(0).max(100).optional(),
+        defaultLaborPercent: z.coerce.number().min(0).max(100).optional(),
         validityDays: z.coerce.number().int().min(1).max(365),
         commissionRoles: z.array(z.object({ role: z.string().trim().min(1).max(40), label: z.string().trim().min(1).max(60), defaultPercent: z.coerce.number().min(0).max(50) })).min(1).max(10),
         financingPlans: z.array(planSchema).max(30),
@@ -245,7 +257,13 @@ router.put(
     if (new Set(input.financingPlans.map((p) => p.id)).size !== input.financingPlans.length) throw new BadRequestError("Dois planos com o mesmo código");
     // a pontuação mínima é da Jéssica (PUT /config/min-score): aqui ela só é mantida; itens especiais não enviados ficam como estão
     const current = await loadPricing();
-    const next = normalizePricing({ ...input, minScore: current.minScore, specialItems: input.specialItems ?? current.specialItems });
+    const next = normalizePricing({
+      ...input,
+      minScore: current.minScore,
+      specialItems: input.specialItems ?? current.specialItems,
+      defaultErrorMarginPercent: input.defaultErrorMarginPercent ?? current.defaultErrorMarginPercent,
+      defaultLaborPercent: input.defaultLaborPercent ?? current.defaultLaborPercent,
+    });
     const value = JSON.stringify(next);
     await prisma.setting.upsert({ where: { key: PRICING_SETTING }, create: { key: PRICING_SETTING, value }, update: { value } });
     await prisma.auditLog.create({ data: { userId: req.user!.id, action: "PRICING_CONFIG_UPDATED", entity: "Setting", entityId: PRICING_SETTING, details: input } });
@@ -511,6 +529,7 @@ router.post(
         kind: parent ? "ADENDO" : "PADRAO",
         parentId: parent?.id ?? null,
         futureSale: Boolean(input.futureSale),
+        outOfState: Boolean(input.outOfState),
         futureReleaseDate: input.futureSale ? input.futureReleaseDate ?? null : null,
         clientId: input.clientId,
         opportunityId: input.opportunityId || null,
@@ -561,6 +580,7 @@ router.put(
           projectId: input.projectId || null,
           referrerId: input.referrerId || null,
           futureSale: Boolean(input.futureSale),
+          outOfState: Boolean(input.outOfState),
           futureReleaseDate: input.futureSale ? input.futureReleaseDate ?? null : null,
           validUntil: input.validUntil ?? cur.validUntil,
           paymentTerms: input.paymentTerms || null,
@@ -613,6 +633,7 @@ router.post(
         projectId: cur.projectId,
         referrerId: cur.referrerId,
         futureSale: cur.futureSale,
+        outOfState: cur.outOfState,
         futureReleaseDate: cur.futureReleaseDate,
         sellerId: cur.sellerId,
         validUntil: new Date(Date.now() + config.validityDays * DAY),
@@ -671,9 +692,19 @@ router.post(
     const cur = await findQuote(req, req.params.id);
     assertReleased(cur);
     const s = serializeQuote(cur);
-    const buffer = await quotePdf(s, req.user!.organizationId);
+    const { itemIds } = pdfSelectionSchema.parse(req.body ?? {});
+    let pdf: Awaited<ReturnType<typeof quotePdf>>;
+    try {
+      pdf = await quotePdf(s, req.user!.organizationId, itemIds ?? undefined);
+    } catch (e) {
+      if (e instanceof QuoteRuleError) throw new BadRequestError(e.message);
+      throw e;
+    }
+    // PDF só com parte dos ambientes fica num documento à parte: não substitui o PDF
+    // completo do orçamento, que é o que vale para o valor aceito
+    const generatedFrom = pdf.partial ? `quote:${cur.id}:parcial` : `quote:${cur.id}`;
     const previous = await prisma.projectDocument.findFirst({
-      where: { organizationId: cur.organizationId, generatedFrom: `quote:${cur.id}` },
+      where: { organizationId: cur.organizationId, generatedFrom },
       orderBy: { version: "desc" },
       select: { id: true },
     });
@@ -682,16 +713,20 @@ router.post(
       clientId: cur.clientId,
       projectId: cur.projectId,
       type: "ORCAMENTO",
-      generatedFrom: `quote:${cur.id}`,
-      title: `Orçamento ${cur.number}${cur.version > 1 ? ` v${cur.version}` : ""}`,
-      fileName: `orcamento-${cur.number.toLowerCase()}${cur.version > 1 ? `-v${cur.version}` : ""}.pdf`,
-      buffer,
+      generatedFrom,
+      title: `Orçamento ${cur.number}${cur.version > 1 ? ` v${cur.version}` : ""}${pdf.partial ? " (ambientes escolhidos)" : ""}`,
+      fileName: `orcamento-${cur.number.toLowerCase()}${cur.version > 1 ? `-v${cur.version}` : ""}${pdf.partial ? "-parcial" : ""}.pdf`,
+      buffer: pdf.buffer,
       visibleToClient: false,
       uploadedById: req.user!.id,
       replacesId: previous?.id ?? null,
     });
-    await audit(req.user!.id, "QUOTE_PDF_GENERATED", cur.id, { documentId: doc.id });
-    return ok(res, { documentId: doc.id, downloadUrl: `/api/documents/${doc.id}/download`, total: brl(s.total) }, "PDF do orçamento gerado");
+    await audit(req.user!.id, "QUOTE_PDF_GENERATED", cur.id, { documentId: doc.id, itemIds: itemIds ?? null });
+    return ok(
+      res,
+      { documentId: doc.id, downloadUrl: `/api/documents/${doc.id}/download`, total: brl(pdf.total), items: pdf.itemCount },
+      `PDF do orçamento gerado com ${pdf.itemCount} ambiente${pdf.itemCount === 1 ? "" : "s"}`
+    );
   })
 );
 
@@ -986,6 +1021,51 @@ router.put(
     });
     await audit(req.user!.id, "QUOTE_COMMISSIONS_ADJUSTED", cur.id, { before: cur.commissions.map((c) => ({ name: c.name, role: c.role, percent: Number(c.percent) })), after: list, finance: updated.finance });
     return ok(res, serializeQuote(updated.q), updated.finance ? `Comissões acertadas — ${updated.finance} lançamento(s) de comissão no financeiro` : "Comissões acertadas");
+  })
+);
+
+/**
+ * PATCH /api/commercial/quotes/:id/seller { sellerId } — troca o vendedor de um
+ * contrato aceito. Muda o nome impresso no contrato (o PDF passa a ler o
+ * vendedor atual), o responsável da venda e quem recebe a comissão em aberto.
+ * Comissão já paga fica como está e gera aviso.
+ */
+router.patch(
+  "/:id/seller",
+  requirePermission("commercial.manage"),
+  asyncHandler(async (req, res) => {
+    const { sellerId } = z.object({ sellerId: z.string().min(1) }).parse(req.body);
+    const cur = await findQuote(req, req.params.id);
+    if (cur.status !== "APPROVED") throw new BadRequestError("Só contrato aceito pode trocar de vendedor");
+    if (sellerId === cur.sellerId) throw new BadRequestError("Este já é o vendedor da venda");
+    const seller = await prisma.user.findFirst({ where: { id: sellerId, organizationId: cur.organizationId, status: "ACTIVE" }, select: { id: true, name: true } });
+    if (!seller) throw new BadRequestError("Vendedor inválido");
+    const settled = await settledQuote(cur.id);
+    if (settled) throw new BadRequestError(`A comissão deste contrato já foi consolidada na apuração de ${settled.settlement.user.name} (${settled.settlement.month.slice(5)}/${settled.settlement.month.slice(0, 4)}) — reabra a apuração antes de trocar o vendedor`);
+
+    const oldName = cur.commissions.find((c) => c.role === "VENDEDOR")?.name ?? cur.seller?.name ?? "";
+    const oldSellerId = cur.sellerId;
+    const rows = await prisma.financeTransaction.findMany({ where: { originQuoteId: cur.id }, orderBy: { dueDate: "asc" } });
+    const paid = rows.filter((r) => r.category === CATEGORY_COMMISSION && (r.status === "PAGO" || Number(r.paidAmount) > 0));
+    const open = rows.filter((r) => r.category === CATEGORY_COMMISSION && !paid.includes(r) && (r.payeeUserId === oldSellerId || (oldName && (r.description ?? "").includes(oldName))));
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const q = await tx.commercialQuote.update({ where: { id: cur.id }, data: { sellerId: seller.id }, include: quoteInclude });
+      const sellerCommission = await tx.commercialQuoteCommission.findFirst({ where: { quoteId: cur.id, role: "VENDEDOR" }, select: { id: true } });
+      if (sellerCommission) await tx.commercialQuoteCommission.update({ where: { id: sellerCommission.id }, data: { userId: seller.id, name: seller.name } });
+      for (const r of open) {
+        await tx.financeTransaction.update({
+          where: { id: r.id },
+          data: { payeeUserId: seller.id, description: oldName ? (r.description ?? "").replaceAll(oldName, seller.name) : r.description },
+        });
+      }
+      return q;
+    });
+
+    if (paid.length) await notifyUser(seller.id, "Comissão já paga na troca de vendedor", `${cur.number}: ${paid.length} lançamento(s) de comissão já pagos ficaram com o vendedor anterior e precisam de acerto no financeiro.`);
+    await notifyUser(seller.id, "Você passou a ser o vendedor da venda", `${cur.number} — ${cur.client?.name ?? ""} agora é sua venda.`);
+    await audit(req.user!.id, "QUOTE_SELLER_CHANGED", cur.id, { from: { sellerId: oldSellerId, name: oldName }, to: { sellerId: seller.id, name: seller.name }, paidKept: paid.length, financeUpdated: open.length });
+    return ok(res, serializeQuote(updated), paid.length ? `Vendedor trocado. ${paid.length} comissão(ões) já paga(s) ficou(aram) com o anterior — acerte no financeiro.` : "Vendedor trocado");
   })
 );
 

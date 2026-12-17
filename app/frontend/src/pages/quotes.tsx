@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, Copy, FileDown, Plus, Send, Settings2, ShieldAlert, Trash2, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Copy, FileDown, Plus, Send, Settings2, ShieldAlert, Trash2, UserRound, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { apiDelete, apiDownload, apiGet, apiPatch, apiPost, apiPut } from "@/services/api";
 import { errorMessage } from "@/lib/errors";
@@ -33,7 +33,7 @@ type CommissionRole = { role: string; label: string; defaultPercent: number };
 type QuoteDocumentConfig = { supplier: string; line: string; deliveryDays: number; deliveryText: string; mandatoryNote: string; notes: string[] };
 /** itens especiais: palavras que os sugerem pelo nome do ambiente e se o preço leva o % de comissão */
 type SpecialItemsConfig = { keywords: string[]; commissionInPrice: boolean };
-type PricingConfig = { defaultMarkup: number; defaultFreightPercent?: number; defaultTaxPercent?: number; minScore: number; validityDays: number; commissionRoles: CommissionRole[]; financingPlans: FinancingPlan[]; document: QuoteDocumentConfig; specialItems?: SpecialItemsConfig };
+type PricingConfig = { defaultMarkup: number; defaultFreightPercent?: number; defaultTaxPercent?: number; defaultErrorMarginPercent?: number; defaultLaborPercent?: number; minScore: number; validityDays: number; commissionRoles: CommissionRole[]; financingPlans: FinancingPlan[]; document: QuoteDocumentConfig; specialItems?: SpecialItemsConfig };
 type Approval = "NOT_REQUIRED" | "PENDING" | "APPROVED" | "REJECTED";
 type QuoteStatus = "DRAFT" | "SENT" | "VIEWED" | "NEGOTIATION" | "APPROVED" | "REJECTED" | "EXPIRED" | "CANCELLED";
 
@@ -54,12 +54,14 @@ type Quote = {
   opportunity: { id: string; title: string } | null;
   project: { id: string; code: string; name: string } | null;
   seller: { id: string; name: string };
-  items: { room: string | null; description: string; quantity: number; unitCost: number; unitPrice: number; total: number; special?: boolean; included?: boolean; corpo?: string | null; porta?: string | null; puxador?: string | null; complemento?: string | null; modelo?: string | null }[];
+  items: { id: string; room: string | null; description: string; quantity: number; unitCost: number; unitPrice: number; total: number; errorMarginPercent?: number | null; laborPercent?: number | null; special?: boolean; included?: boolean; corpo?: string | null; porta?: string | null; puxador?: string | null; complemento?: string | null; modelo?: string | null }[];
   commissions: { userId: string | null; referrerId?: string | null; name: string; role: string; percent: number; amount: number }[];
   /** o que paga comissão: o total sem os itens especiais */
   commissionBase?: number;
   referrer?: { id: string; name: string } | null;
   costTotal: number;
+  errorMarginTotal?: number;
+  laborTotal?: number;
   markup: number;
   subtotal: number;
   discount: number;
@@ -84,6 +86,7 @@ type Quote = {
   cancelReason?: string | null;
   futureSale?: boolean;
   futureReleaseDate?: string | null;
+  outOfState?: boolean;
 };
 type FinanceEntry = { id: string; type: "RECEITA" | "DESPESA"; category: string; amount: number; dueDate: string; status: string; description: string | null };
 type PlannedEntry = { type: "RECEITA" | "DESPESA"; category: string; amount: number; dueDay: string; description: string; follows?: number; commission?: number };
@@ -95,6 +98,8 @@ const dayBR = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
 type Calc = {
   items: { total: number; unitPrice: number; special?: boolean }[];
   costTotal: number;
+  errorMarginTotal?: number;
+  laborTotal?: number;
   commissionPercent: number;
   subtotal: number;
   discount: number;
@@ -246,7 +251,7 @@ export function QuotesTab() {
 // ------------------------------------------------------------------ editor
 
 /** special: item especial (fora da comissão); null = o sistema sugere pelo nome do ambiente */
-type ItemForm = { room: string; description: string; quantity: string; unitCost: string; special: boolean | null; /** sai no orçamento (desmarcado: guardado, fora do total e do PDF) */ included: boolean; corpo: string; porta: string; puxador: string; complemento: string; modelo: string };
+type ItemForm = { room: string; description: string; quantity: string; unitCost: string; errorMarginPercent: string; laborPercent: string; special: boolean | null; /** sai no orçamento (desmarcado: guardado, fora do total e do PDF) */ included: boolean; corpo: string; porta: string; puxador: string; complemento: string; modelo: string };
 /** Acabamentos do ambiente: saem na segunda tabela do orçamento da loja. */
 const FINISHES = [
   ["corpo", "Caixaria", "MDF 15mm Branco TX"],
@@ -286,12 +291,14 @@ type Form = {
   notes: string;
   futureSale: boolean;
   futureReleaseDate: string;
+  /** obra fora do estado (só a marcação, por enquanto) */
+  outOfState: boolean;
   /** pagamento em mais de uma forma (PIX + cartão + boleto…) */
   splitPayment: boolean;
   parts: PartForm[];
 };
 
-const emptyItem = (): ItemForm => ({ room: "", description: "", quantity: "1", unitCost: "", special: null, included: true, corpo: "", porta: "", puxador: "", complemento: "", modelo: "" });
+const emptyItem = (): ItemForm => ({ room: "", description: "", quantity: "1", unitCost: "", errorMarginPercent: "", laborPercent: "", special: null, included: true, corpo: "", porta: "", puxador: "", complemento: "", modelo: "" });
 
 function fromQuote(q: Quote): Form {
   return {
@@ -299,7 +306,7 @@ function fromQuote(q: Quote): Form {
     opportunityId: q.opportunity?.id ?? "",
     projectId: q.project?.id ?? "",
     referrerId: q.referrer?.id ?? "",
-    items: q.items.map((i) => ({ room: i.room ?? "", description: i.description, quantity: String(i.quantity).replace(".", ","), unitCost: toField(i.unitCost), special: i.special ?? false, included: i.included ?? true, corpo: i.corpo ?? "", porta: i.porta ?? "", puxador: i.puxador ?? "", complemento: i.complemento ?? "", modelo: i.modelo ?? "" })),
+    items: q.items.map((i) => ({ room: i.room ?? "", description: i.description, quantity: String(i.quantity).replace(".", ","), unitCost: toField(i.unitCost), errorMarginPercent: toField(i.errorMarginPercent), laborPercent: toField(i.laborPercent), special: i.special ?? false, included: i.included ?? true, corpo: i.corpo ?? "", porta: i.porta ?? "", puxador: i.puxador ?? "", complemento: i.complemento ?? "", modelo: i.modelo ?? "" })),
     markup: String(q.markup).replace(".", ","),
     commissions: q.commissions.map((c) => ({ userId: c.userId ?? "", referrerId: c.referrerId ?? "", name: c.name, role: c.role, percent: toField(c.percent) })),
     // reabre no mesmo modo em que foi salvo
@@ -320,6 +327,7 @@ function fromQuote(q: Quote): Form {
     validUntil: q.validUntil ? q.validUntil.slice(0, 10) : "",
     notes: q.notes ?? "",
     futureSale: Boolean(q.futureSale),
+    outOfState: Boolean(q.outOfState),
     futureReleaseDate: q.futureReleaseDate ? q.futureReleaseDate.slice(0, 10) : "",
     splitPayment: !!q.payment.parts?.length,
     parts: partsFromSaved(q.payment.parts),
@@ -350,6 +358,7 @@ function fromLeftOut(q: Quote): Form {
     validUntil: "",
     futureSale: false,
     futureReleaseDate: "",
+    outOfState: false,
     splitPayment: false,
     parts: [],
   };
@@ -358,7 +367,11 @@ function fromLeftOut(q: Quote): Form {
 /** Linha em branco (sem nome, descrição e custo) não é salva. */
 const isFilledItem = (i: ItemForm) => !!i.room.trim() || !!i.description.trim() || parse(i.unitCost) > 0;
 
-const itemPayload = (i: ItemForm) => ({ room: i.room.trim() || null, description: i.description.trim() || i.room.trim() || "Item", quantity: parse(i.quantity) || 1, unitCost: parse(i.unitCost), special: i.special, included: i.included, corpo: i.corpo.trim() || null, porta: i.porta.trim() || null, puxador: i.puxador.trim() || null, complemento: i.complemento.trim() || null, modelo: i.modelo.trim() || null });
+const itemPayload = (i: ItemForm) => ({ room: i.room.trim() || null, description: i.description.trim() || i.room.trim() || "Item", quantity: parse(i.quantity) || 1, unitCost: parse(i.unitCost), errorMarginPercent: parse(i.errorMarginPercent) || null, laborPercent: parse(i.laborPercent) || null, special: i.special, included: i.included, corpo: i.corpo.trim() || null, porta: i.porta.trim() || null, puxador: i.puxador.trim() || null, complemento: i.complemento.trim() || null, modelo: i.modelo.trim() || null });
+
+/** Margem de erro é uma só para o projeto: vale a primeira preenchida, aplicada a todos os ambientes. */
+const projectMargin = (items: ItemForm[]) => items.find((i) => i.errorMarginPercent.trim())?.errorMarginPercent ?? "";
+const withProjectMargin = (items: ItemForm[]) => { const m = projectMargin(items); return items.map((i) => ({ ...i, errorMarginPercent: m })); };
 
 function toPayload(f: Form, roleLabel: (role: string) => string, addendumOf?: string | null) {
   return {
@@ -367,7 +380,7 @@ function toPayload(f: Form, roleLabel: (role: string) => string, addendumOf?: st
     opportunityId: f.opportunityId || null,
     projectId: f.projectId || null,
     referrerId: f.referrerId || null,
-    items: f.items.filter(isFilledItem).map(itemPayload),
+    items: withProjectMargin(f.items).filter(isFilledItem).map(itemPayload),
     markup: parse(f.markup),
     // percentual sem pessoa escolhida ainda conta no preço, com o nome do papel
     commissions: f.commissions.filter((c) => parse(c.percent) > 0).map((c) => ({ userId: c.userId || null, referrerId: c.referrerId || null, name: c.name.trim() || roleLabel(c.role), role: c.role, percent: parse(c.percent) })),
@@ -394,6 +407,7 @@ function toPayload(f: Form, roleLabel: (role: string) => string, addendumOf?: st
     notes: f.notes || null,
     futureSale: f.futureSale,
     futureReleaseDate: f.futureSale && f.futureReleaseDate ? `${f.futureReleaseDate}T12:00:00.000Z` : null,
+    outOfState: f.outOfState,
   };
 }
 
@@ -471,6 +485,7 @@ function QuoteEditor({ quote, source, config }: { quote: Quote | null; source: Q
           futureSale: false,
           futureReleaseDate: "",
           splitPayment: false,
+          outOfState: false,
           parts: [],
         }
   );
@@ -524,7 +539,7 @@ function QuoteEditor({ quote, source, config }: { quote: Quote | null; source: Q
     [form, config.commissionRoles, quote, params]
   );
   // o cálculo leva todas as linhas da tela, até as em branco: o valor de cada ambiente é lido pela posição
-  const calcItems = useMemo(() => form.items.map(itemPayload), [form.items]);
+  const calcItems = useMemo(() => withProjectMargin(form.items).map(itemPayload), [form.items]);
   const calcBody = useDebounced(
     { items: calcItems, markup: payload.markup, commissions: payload.commissions, discount: payload.discount, discountPercent: payload.discountPercent, targetTotal: payload.targetTotal, freight: payload.freight, freightPercent: payload.freightPercent, taxPercent: payload.taxPercent, otherCosts: payload.otherCosts, payment: payload.payment },
     350
@@ -673,6 +688,7 @@ function QuoteEditor({ quote, source, config }: { quote: Quote | null; source: Q
               {canEdit && form.projectId && <PromobImportButton projectId={form.projectId} onPick={(items) => set("items", items)} />}
             </CardHeader>
             <CardContent className="space-y-2">
+              <p className="rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">Lance o custo SEM mão de obra (só peças e insumos). A mão de obra e a margem de erro entram como % deste custo, antes do mark-up — em branco, valem o padrão da loja.</p>
               {form.items.map((it, i) => {
                 const upd = (patch: Partial<ItemForm>) => set("items", form.items.map((x, k) => (k === i ? { ...x, ...patch } : x)));
                 const lastIncluded = it.included && form.items.filter((x) => x.included).length === 1;
@@ -682,10 +698,11 @@ function QuoteEditor({ quote, source, config }: { quote: Quote | null; source: Q
                       <input type="checkbox" disabled={!canEdit || lastIncluded} checked={it.included} onChange={(e) => upd({ included: e.target.checked })} />
                       {it.included ? "Sai no orçamento" : "Fora do orçamento — não sai no PDF nem conta no total"}
                     </label>
-                    <div className={cn("grid grid-cols-2 gap-2 md:grid-cols-[1.6fr_70px_130px_120px_32px] md:items-end", !it.included && "opacity-60")}>
+                    <div className={cn("grid grid-cols-2 gap-2 md:grid-cols-[1.6fr_70px_130px_100px_120px_32px] md:items-end", !it.included && "opacity-60")}>
                       <Field label="Ambiente"><Input disabled={!canEdit} placeholder="Cozinha" value={it.room} onChange={(e) => upd({ room: e.target.value })} /></Field>
                       <Field label="Qtd"><Input disabled={!canEdit} inputMode="decimal" value={it.quantity} onChange={(e) => upd({ quantity: e.target.value })} /></Field>
                       <Field label="Custo unitário"><Input disabled={!canEdit} inputMode="decimal" placeholder="0,00" value={it.unitCost} onChange={(e) => upd({ unitCost: e.target.value })} /></Field>
+                      <Field label="Mão de obra %"><Input disabled={!canEdit} inputMode="decimal" placeholder="0" value={it.laborPercent} onChange={(e) => upd({ laborPercent: e.target.value })} /></Field>
                       <div className="pb-2 text-right">
                         <p className="text-xs text-muted-foreground">Venda</p>
                         <p className={cn("text-sm font-medium", !it.included && "text-muted-foreground line-through")}>{formatCurrency(calc?.items[i]?.total ?? quote?.items[i]?.total ?? 0)}</p>
@@ -748,11 +765,12 @@ function QuoteEditor({ quote, source, config }: { quote: Quote | null; source: Q
                     </Select>
                   </div>
                 </Field>
+                <Field label="Margem de erro do projeto (%)"><Input disabled={!canEdit} inputMode="decimal" placeholder="0" value={projectMargin(form.items)} onChange={(e) => { const v = e.target.value; setForm((f) => ({ ...f, items: f.items.map((i) => ({ ...i, errorMarginPercent: v })) })); }} /></Field>
                 <Field label="Frete (%)"><Input disabled={!canEdit} inputMode="decimal" placeholder="2" value={form.freightPercent} onChange={(e) => set("freightPercent", e.target.value)} /></Field>
                 <Field label="Imposto (%)"><Input disabled={!canEdit} inputMode="decimal" placeholder="6" value={form.taxPercent} onChange={(e) => set("taxPercent", e.target.value)} /></Field>
                 <Field label="Frete extra (R$)"><Input disabled={!canEdit} inputMode="decimal" placeholder="0,00" value={form.freight} onChange={(e) => set("freight", e.target.value)} /></Field>
                 <Field label="Outros custos (R$)"><Input disabled={!canEdit} inputMode="decimal" placeholder="0,00" value={form.otherCosts} onChange={(e) => set("otherCosts", e.target.value)} /></Field>
-                <p className="col-span-2 text-xs text-muted-foreground">O custo já inclui peças e montagem. Frete (%) e imposto (%) entram no preço como a comissão (valor de referência da planilha). Frete extra e outros custos em R$ saem do resultado, não entram no preço.</p>
+                <p className="col-span-2 text-xs text-muted-foreground">O custo do ambiente é sem mão de obra: margem de erro e mão de obra entram como % antes do mark-up. Frete (%) e imposto (%) entram no preço como a comissão (valor de referência da planilha). Frete extra e outros custos em R$ saem do resultado, não entram no preço.</p>
               </CardContent>
             </Card>
 
@@ -942,6 +960,10 @@ function QuoteEditor({ quote, source, config }: { quote: Quote | null; source: Q
                   <input type="checkbox" disabled={!canEdit} checked={form.futureSale} onChange={(e) => set("futureSale", e.target.checked)} />
                   Venda futura (entrega depois do prazo normal: fim de obra, entrega do imóvel)
                 </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" disabled={!canEdit} checked={form.outOfState} onChange={(e) => set("outOfState", e.target.checked)} />
+                  Obra fora do estado
+                </label>
                 {form.futureSale && (
                   <Field label="Previsão de liberação para produção">
                     <Input type="date" disabled={!canEdit} value={form.futureReleaseDate} onChange={(e) => set("futureReleaseDate", e.target.value)} />
@@ -1094,6 +1116,8 @@ function ResultPanel({ calc, quote, error }: { calc: Calc | null; quote: Quote |
   const v = calc
     ? {
         cost: calc.costTotal,
+        errorMargin: calc.errorMarginTotal ?? 0,
+        labor: calc.laborTotal ?? 0,
         subtotal: calc.subtotal,
         discount: calc.discount,
         discountRate: calc.discountRate ?? 0,
@@ -1112,6 +1136,8 @@ function ResultPanel({ calc, quote, error }: { calc: Calc | null; quote: Quote |
     : quote
       ? {
           cost: quote.costTotal,
+          errorMargin: quote.errorMarginTotal ?? 0,
+          labor: quote.laborTotal ?? 0,
           subtotal: quote.subtotal,
           discount: quote.discount,
           discountRate: quote.subtotal > 0 ? Math.round((quote.discount / quote.subtotal) * 10000) / 100 : 0,
@@ -1143,7 +1169,9 @@ function ResultPanel({ calc, quote, error }: { calc: Calc | null; quote: Quote |
               <p className="text-3xl font-bold">{pts(v.score)}</p>
               {v.min != null && <p className="text-xs text-muted-foreground">mínimo {pts(v.min)}{v.low ? " — precisa de liberação" : ""}</p>}
             </div>
-            <Row k="Custo (peças + montagem)" v={formatCurrency(v.cost)} />
+            <Row k="Custo (sem mão de obra)" v={formatCurrency(v.cost)} />
+            {v.labor > 0 && <Row k="Mão de obra (incluída no preço)" v={formatCurrency(v.labor)} />}
+            {v.errorMargin > 0 && <Row k="Margem de erro (incluída no preço)" v={formatCurrency(v.errorMargin)} />}
             <Row k="Preço de venda" v={formatCurrency(v.subtotal)} />
             {v.discount > 0 && <Row k={v.discountRate ? `Desconto (${String(v.discountRate).replace(".", ",")}%)` : "Desconto"} v={`- ${formatCurrency(v.discount)}`} />}
             <Row k="Total para o cliente" v={formatCurrency(v.total)} strong />
@@ -1177,12 +1205,22 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
   const [deciding, setDeciding] = useState<"APPROVE" | "REJECT" | null>(null);
   const [accepting, setAccepting] = useState(false);
   const [competence, setCompetence] = useState<string | null>(null);
+  const [changingSeller, setChangingSeller] = useState(false); const [newSellerId, setNewSellerId] = useState("");
   const [withFinance, setWithFinance] = useState(true);
   // ajustes de data e de comissão feitos na janela de aceite
   const acceptAdjust = useRef<FinanceAdjust | null>(null);
   const [note, setNote] = useState("");
   const released = quote.approval.status === "NOT_REQUIRED" || quote.approval.status === "APPROVED";
   const manage = can("commercial.quotes.manage");
+  // filtro de impressão do PDF: não altera o orçamento salvo; depois do envio, é a única escolha liberada
+  const pdfItems = quote.items.filter((i) => i.included !== false);
+  const [pdfIds, setPdfIds] = useState<string[]>(() => pdfItems.map((i) => i.id));
+  const pdfSelected = pdfItems.filter((i) => pdfIds.includes(i.id));
+  const pdfPickable = manage && pdfItems.length > 1 && !EDITABLE.includes(quote.status);
+  const pdfSubtotal = pdfSelected.reduce((s, i) => s + i.total, 0);
+  const pdfDiscount = quote.subtotal > 0 ? Math.min(pdfSubtotal, Math.round((quote.discount * pdfSubtotal / quote.subtotal + Number.EPSILON) * 100) / 100) : 0;
+  const pdfTotal = pdfSelected.length === pdfItems.length ? quote.total : Math.round((pdfSubtotal - pdfDiscount + Number.EPSILON) * 100) / 100;
+  const togglePdfItem = (id: string) => setPdfIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
   // liberar e registrar/desfazer o aceite: só o perfil "Liberação de orçamento"
   // perfil de liberação: desfaz o aceite, muda comissões no aceite e pode não lançar no financeiro
   const fullAccept = can("commercial.quotes.accept");
@@ -1192,12 +1230,19 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
     staleTime: 5 * 60_000,
   });
   const approverNames = approvers.data?.map((u) => u.name).join(", ") || "o responsável pela liberação";
+  const sellers = useQuery({
+    queryKey: ["org-people-sellers"],
+    queryFn: () => apiGet<{ data: { id: string; name: string }[] }>("/organization/people"),
+    enabled: changingSeller,
+  });
 
   const run = useMutation({
-    mutationFn: async (action: "pdf" | "sent" | "accepted" | "rejected" | "version" | "delete" | "decide" | "cancelContract" | "cancelQuote" | "reactivate" | "competence") => {
+    mutationFn: async (input: "pdf" | "sent" | "accepted" | "rejected" | "version" | "delete" | "decide" | "cancelContract" | "cancelQuote" | "reactivate" | "competence" | "seller" | { action: "pdf"; itemIds: string[] }) => {
+      const action = typeof input === "string" ? input : input.action;
       const base = `/commercial/quotes/${quote.id}`;
       if (action === "pdf") {
-        const r = await apiPost<{ data: { downloadUrl: string }; message: string }>(`${base}/pdf`);
+        const body = typeof input === "string" ? {} : { itemIds: input.itemIds };
+        const r = await apiPost<{ data: { downloadUrl: string; total: string; items: number }; message: string }>(`${base}/pdf`, body);
         await apiDownload(r.data.downloadUrl.replace(/^\/api/, ""), `orcamento-${quote.number.toLowerCase()}${quote.version > 1 ? `-v${quote.version}` : ""}.pdf`);
         return r.message;
       }
@@ -1228,6 +1273,11 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
       if (action === "competence") {
         const r = await apiPost<{ message: string }>(`${base}/competence`, { date: competence });
         setCompetence(null);
+        return r.message;
+      }
+      if (action === "seller") {
+        const r = await apiPatch<{ message: string }>(`${base}/seller`, { sellerId: newSellerId });
+        setChangingSeller(false); setNewSellerId("");
         return r.message;
       }
       if (action === "version") {
@@ -1267,7 +1317,30 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
         )}
         {manage && (
           <>
-            <Button size="sm" variant="outline" disabled={!released || run.isPending} onClick={() => run.mutate("pdf")}><FileDown className="mr-1 h-4 w-4" /> Gerar PDF</Button>
+            {pdfPickable && (
+              <div className="space-y-2 rounded-lg border border-border p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-medium">Ambientes no PDF</p>
+                  <span className="text-xs text-muted-foreground">{pdfSelected.length} de {pdfItems.length}</span>
+                </div>
+                <div className="max-h-40 space-y-1 overflow-auto pr-1">
+                  {pdfItems.map((it) => (
+                    <label key={it.id} className="flex items-start gap-2 text-xs">
+                      <input type="checkbox" className="mt-0.5" checked={pdfIds.includes(it.id)} onChange={() => togglePdfItem(it.id)} />
+                      <span className="flex-1">
+                        {it.room || it.description}
+                        <span className="ml-1 text-muted-foreground">{formatCurrency(it.total)}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  O PDF sai só com os marcados ({formatCurrency(pdfTotal)}). O orçamento salvo e o valor do contrato não mudam.
+                </p>
+                {pdfSelected.length === 0 && <p className="text-xs text-destructive">Marque pelo menos um ambiente.</p>}
+              </div>
+            )}
+            <Button size="sm" variant="outline" disabled={!released || run.isPending || (pdfPickable && pdfSelected.length === 0)} onClick={() => run.mutate(pdfPickable ? { action: "pdf", itemIds: pdfSelected.map((i) => i.id) } : "pdf")}><FileDown className="mr-1 h-4 w-4" /> Gerar PDF</Button>
             {(quote.status === "DRAFT" || quote.status === "NEGOTIATION") && (
               <Button size="sm" variant="outline" disabled={!released || run.isPending} onClick={() => run.mutate("sent")}><Send className="mr-1 h-4 w-4" /> Marcar como enviado</Button>
             )}
@@ -1300,6 +1373,9 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
             {quote.status === "APPROVED" && can("commercial.manage") && (
               <Button size="sm" variant="outline" onClick={() => setCompetence((quote.competenceDate ?? new Date().toISOString()).slice(0, 10))}>Transferir competência</Button>
             )}
+            {quote.status === "APPROVED" && can("commercial.manage") && (
+              <Button size="sm" variant="outline" onClick={() => { setNewSellerId(""); setChangingSeller(true); }}><UserRound className="mr-1 h-4 w-4" />Trocar vendedor</Button>
+            )}
             {quote.status === "APPROVED" && can("commercial.manage") && <RepaymentButton quote={quote} onChanged={onChanged} />}
             {quote.status === "APPROVED" && fullAccept && (
               <Button size="sm" variant="ghost" className="text-destructive" disabled={run.isPending} onClick={() => run.mutate("cancelContract")}>Cancelar contrato</Button>
@@ -1331,6 +1407,29 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
             <DialogFooter>
               <Button variant="outline" onClick={() => setCompetence(null)}>Cancelar</Button>
               <Button disabled={!competence || run.isPending} onClick={() => run.mutate("competence")}>Transferir</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+      {changingSeller && (
+        <Dialog open onOpenChange={(v) => !v && setChangingSeller(false)}>
+          <DialogContent>
+            <DialogHeader><DialogTitle>Trocar vendedor da venda</DialogTitle></DialogHeader>
+            <p className="text-sm text-muted-foreground">Muda o responsável, o nome impresso no contrato e quem recebe as comissões ainda em aberto. Comissão já paga fica com o vendedor anterior e gera aviso.</p>
+            <div className="space-y-2">
+              <Label>Vendedor atual</Label><p className="text-sm font-medium">{quote.seller?.name ?? "—"}</p>
+              <Label>Novo vendedor</Label>
+              <Select value={newSellerId || "NONE"} onValueChange={(v) => setNewSellerId(v === "NONE" ? "" : v)}>
+                <SelectTrigger><SelectValue placeholder="Escolha da equipe" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="NONE">Escolha da equipe</SelectItem>
+                  {(sellers.data?.data ?? []).filter((p) => p.id !== quote.seller?.id).map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setChangingSeller(false)}>Cancelar</Button>
+              <Button disabled={!newSellerId || run.isPending} onClick={() => run.mutate("seller")}>Trocar vendedor</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
@@ -1596,7 +1695,10 @@ function PricingConfigDialog({ onClose }: { onClose: () => void }) {
               <Field label="Validade (dias)"><NumInput value={c.validityDays} onChange={(v) => setC({ ...c, validityDays: Math.round(v) })} /></Field>
               <Field label="Frete padrão (%)"><NumInput value={c.defaultFreightPercent ?? 2} onChange={(v) => setC({ ...c, defaultFreightPercent: v })} /></Field>
               <Field label="Imposto padrão (%)"><NumInput value={c.defaultTaxPercent ?? 6} onChange={(v) => setC({ ...c, defaultTaxPercent: v })} /></Field>
+              <Field label="Margem de erro padrão (%)"><NumInput value={c.defaultErrorMarginPercent ?? 0} onChange={(v) => setC({ ...c, defaultErrorMarginPercent: v })} /></Field>
+              <Field label="Mão de obra padrão (%)"><NumInput value={c.defaultLaborPercent ?? 0} onChange={(v) => setC({ ...c, defaultLaborPercent: v })} /></Field>
             </div>
+            <p className="text-xs text-muted-foreground">Os dois percentuais padrão valem quando o ambiente não informa os seus. O custo do ambiente deve ser lançado sem mão de obra: margem de erro incide sobre custo + mão de obra, antes do mark-up.</p>
             <p className="text-xs text-muted-foreground">
               A pontuação é o mark-up que sobra depois de desconto, taxa da financeira, comissões, frete e outros custos. Abaixo do mínimo, o orçamento precisa de liberação. O mínimo é definido por quem libera orçamento.
             </p>

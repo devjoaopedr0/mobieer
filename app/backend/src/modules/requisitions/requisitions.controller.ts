@@ -1,13 +1,17 @@
 import type { Request, Response } from "express";
+import { z } from "zod";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { ok } from "../../utils/response";
 import { ForbiddenError } from "../../utils/ApiError";
 import { BadRequestError } from "../../utils/ApiError";
+import { UnsupportedFileTypeError } from "../../utils/ApiError";
 import { pipeToResponse } from "../../utils/stream";
 import { storage } from "../../lib/storage";
 import { visionProvider } from "../ai/provider/vision";
 import { createRequisitionSchema, inspectionSchema, itemCancelSchema, itemMissingSchema, itemReceiveSchema, itemRoomSchema, itemSeparateSchema, requisitionsQuery, reservationSchema, updateItemStatusSchema, updateRequisitionSchema, updateStatusSchema } from "./requisitions.schema";
 import { isEmptySuggestion, labelPrompt, parseLabelReading } from "./requisitions.label";
+import { parseShoppingList } from "./shopping-list.rules";
+import { extractPdfLines } from "../promob/promob.pdf";
 import * as service from "./requisitions.service";
 
 export const listRequisitions = asyncHandler(async (req: Request, res: Response) => {
@@ -20,6 +24,26 @@ export const indicators = asyncHandler(async (req: Request, res: Response) => ok
 export const cuttingBoard = asyncHandler(async (_req: Request, res: Response) => ok(res, await service.listCuttingBoard()));
 export const getRequisition = asyncHandler(async (req: Request, res: Response) => { const requisition = await service.getRequisition(req.params.id); if (!req.user!.permissions.includes("requisitions.read.all") && requisition.requester.id !== req.user!.id) throw new ForbiddenError("Você não pode acessar esta requisição"); return ok(res, requisition); });
 export const createRequisition = asyncHandler(async (req: Request, res: Response) => ok(res, await service.createRequisition(createRequisitionSchema.parse(req.body), req.user!.id, req.user!.organizationId, req.user!.permissions), "Requisição criada"));
+
+/**
+ * Lista de compras em PDF: lê o texto com a posição das colunas e devolve uma
+ * prévia. Não grava nada — alguém confere e corrige antes de salvar.
+ */
+export const previewShoppingList = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.file) throw new BadRequestError("Selecione o PDF da lista de compras");
+  if (req.file.mimetype !== "application/pdf" && !/\.pdf$/i.test(req.file.originalname)) throw new UnsupportedFileTypeError("A lista de compras precisa ser um PDF", { received: req.file.mimetype });
+  let lines;
+  try {
+    lines = await extractPdfLines(req.file.buffer);
+  } catch {
+    throw new BadRequestError("Não foi possível ler o PDF. Confira se o arquivo está íntegro e tem texto selecionável.");
+  }
+  return ok(res, { ...parseShoppingList(lines), fileName: req.file.originalname }, "Lista lida. Confira os itens antes de salvar.");
+});
+
+/** Grava a prévia conferida sempre como requisição de INSUMOS da obra. */
+const shoppingListSaveSchema = createRequisitionSchema.extend({ kind: z.literal("INSUMOS").default("INSUMOS") });
+export const createFromShoppingList = asyncHandler(async (req: Request, res: Response) => ok(res, await service.createRequisition(shoppingListSaveSchema.parse(req.body), req.user!.id, req.user!.organizationId, req.user!.permissions), "Requisição de insumos criada a partir da lista de compras"));
 export const uploadAttachment = asyncHandler(async (req: Request, res: Response) => {
   if (!req.file) return res.status(400).json({ success: false, message: "Selecione um arquivo" });
   const baseUrl = `${req.protocol}://${req.get("host")}`;

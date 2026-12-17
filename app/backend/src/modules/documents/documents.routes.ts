@@ -411,7 +411,7 @@ router.delete(
         action: "PROJECT_DOCUMENT_DELETED",
         entity: "ProjectDocument",
         entityId: doc.id,
-        details: { fileName: doc.fileName },
+        details: { fileName: doc.fileName, number: doc.number },
       },
     });
     return ok(res, { id: doc.id }, "Documento removido");

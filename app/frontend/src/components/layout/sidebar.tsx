@@ -43,6 +43,7 @@ import {
   CalendarRange,
   Scale,
   Clock,
+  Smartphone,
 } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import { cn } from "@/lib/utils";
@@ -92,6 +93,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Meu planner e notas", to: "/meu-espaco", icon: NotebookPen },
       { label: "Minhas tarefas", to: "/minhas-tarefas", icon: ListTodo, permission: "organization.read" },
       { label: "Meu ponto", to: "/meu-ponto", icon: Clock, permission: "hr.timeclock.self" },
+      { label: "Instalar no celular", to: "/instalar", icon: Smartphone },
       { label: "Agenda", to: "/agenda", icon: CalendarDays, permission: "agenda.read" },
       { label: "Quadros da equipe", to: "/organizacao", icon: SquareKanban, permission: "organization.read" },
       { label: "Semana da Mobieer", to: "/semana", icon: CalendarDays, permission: "organization.read" },
@@ -145,6 +147,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Financeiro", to: "/financeiro", icon: Wallet, permission: "finance.read" },
       { label: "Planner do financeiro", to: "/financeiro/planner", icon: CalendarDays, permission: "finance.read" },
       { label: "Ponto de equilíbrio", to: "/financeiro/ponto-de-equilibrio", icon: Scale, permission: "finance.read" },
+      { label: "Indicadores da empresa", to: "/financeiro/indicadores", icon: Gauge, permission: "finance.read" },
       { label: "Notas fiscais", to: "/notas-fiscais", icon: ScrollText, permission: "finance.read" },
       { label: "Solicitar ao financeiro", to: "/solicitacoes-financeiras", icon: HandCoins, permission: "finance.request" },
     ],

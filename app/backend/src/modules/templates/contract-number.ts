@@ -3,9 +3,12 @@
  * sua sequência.
  * - contrato: continua a sequência dos contratos antigos (o ponto de partida é
  *   configurável na tela de Modelos). Gerar de novo o contrato do mesmo cliente
- *   e projeto reaproveita o número;
+ *   e projeto reaproveita o número, salvo se o anterior foi cancelado;
  * - orçamento: ORC-00001, ORC-00002…, também com ponto de partida configurável.
  *   As versões repetem o número; adendo usa o número do orçamento com -A1.
+ *
+ * Número cancelado ou excluído nunca volta para outro contrato/orçamento: a
+ * auditoria guarda o número usado e entra no maior número já emitido.
  */
 import { prisma } from "../../prisma";
 import { normalizeNotice, replacementNotice, revisionNumber } from "./contract-revision.rules";
@@ -39,14 +42,37 @@ async function writeNext(key: string, next: number) {
 
 const digits = (s: string | null | undefined) => parseInt(String(s ?? "").replace(/-A\d+$/, "").replace(/\D/g, ""), 10) || 0;
 
+/** Maior número de uma lista (registros vivos + números guardados na auditoria). */
+export function maxNumber(values: (string | number | null | undefined)[]): number {
+  return values.reduce<number>((max, v) => (v == null ? max : Math.max(max, digits(String(v)))), 0);
+}
+
+/** Números que saíram do cadastro (cancelamento/exclusão) continuam contando. */
+async function numbersFromAudit(actions: string[]): Promise<string[]> {
+  const rows = await prisma.auditLog.findMany({ where: { action: { in: actions } }, select: { details: true } });
+  return rows.flatMap((r) => {
+    const d = r.details as { number?: unknown } | null;
+    return typeof d?.number === "string" || typeof d?.number === "number" ? [String(d.number)] : [];
+  });
+}
+
+const CONTRACT_AUDIT_ACTIONS = ["CONTRACT_GENERATED", "CONTRACT_CANCELLED", "PROJECT_DOCUMENT_DELETED"];
+const QUOTE_AUDIT_ACTIONS = ["QUOTE_DELETED"];
+
 async function highestContract(): Promise<number> {
-  const rows = await prisma.projectDocument.findMany({ where: { type: "CONTRATO", number: { not: null } }, select: { number: true } });
-  return rows.reduce((m, r) => Math.max(m, digits(r.number)), 0);
+  const [rows, audited] = await Promise.all([
+    prisma.projectDocument.findMany({ where: { type: "CONTRATO", number: { not: null } }, select: { number: true } }),
+    numbersFromAudit(CONTRACT_AUDIT_ACTIONS),
+  ]);
+  return maxNumber([...rows.map((r) => r.number), ...audited]);
 }
 
 async function highestQuote(): Promise<number> {
-  const last = await prisma.commercialQuote.findFirst({ where: { number: { startsWith: "ORC-" }, kind: "PADRAO" }, orderBy: { number: "desc" }, select: { number: true } });
-  return digits(last?.number);
+  const [rows, audited] = await Promise.all([
+    prisma.commercialQuote.findMany({ where: { number: { startsWith: "ORC-" }, kind: "PADRAO" }, select: { number: true } }),
+    numbersFromAudit(QUOTE_AUDIT_ACTIONS),
+  ]);
+  return maxNumber([...rows.map((r) => r.number), ...audited]);
 }
 
 /** Número que o próximo contrato novo vai receber (sem reservar). */
@@ -156,8 +182,10 @@ export async function compactQuoteNumbers(organizationId: string, threshold: num
 }
 
 async function previousNumber(organizationId: string, clientId: string, projectId: string | null) {
+  // um contrato cancelado não cede o número ao contrato seguinte
+  const cancelled = await prisma.auditLog.findMany({ where: { action: "CONTRACT_CANCELLED", entity: "ProjectDocument" }, select: { entityId: true } });
   const prev = await prisma.projectDocument.findFirst({
-    where: { organizationId, clientId, projectId, type: "CONTRATO", number: { not: null } },
+    where: { organizationId, clientId, projectId, type: "CONTRATO", number: { not: null }, id: { notIn: cancelled.map((a) => a.entityId).filter((x): x is string => Boolean(x)) } },
     orderBy: { createdAt: "desc" },
     select: { number: true },
   });

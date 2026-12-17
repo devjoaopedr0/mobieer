@@ -1,6 +1,6 @@
 # Plano de implementação — próximas etapas
 
-Atualizado em 10/12/2026, com as respostas do responsável pelo projeto. Base: pedidos da Jéssica de 16/11 a 09/12 (lista de 25 itens) e o que já está no código.
+Atualizado em 15/12/2026, com as respostas do responsável pelo projeto. Base: pedidos da Jéssica de 16/11 a 09/12 (lista de 25 itens) e o que já está no código.
 
 ## Onde estamos
 
@@ -9,9 +9,10 @@ Atualizado em 10/12/2026, com as respostas do responsável pelo projeto. Base: p
 | Na `main` | 1, 2, 4, 7, 10, 13, 18, 20; ponto por dia da semana; RT em "Acertar comissões"; cronograma de montagem com ambientes do contrato; relatório anual de contratos; pendências da montagem e diário de obra (PR #65) |
 | Na `main` desde 10/12 (PR #66, merge `4cdfb7f`) | 14 (gasto por obra), 15 (custo do dia), 17 (boletos a emitir), dívida sem acordo → acordo, montadores no custo fixo, 19 (metalon e vidro na requisição), 22 e 23 (pedido de peças na área do montador, com comprimento, largura, espessura e módulo opcional) |
 | Pronto, falta testar com dados reais | 12 (RT no orçamento), 16 (parcelas do contrato no financeiro) |
-| Decididos em 10/12 (ver "Decisões"), a fazer | 3, 9, 11, 21 |
+| Na branch `feat/pdf-ambientes-escolhidos` desde 10/12 | Item 3 (PDF do orçamento só com os ambientes escolhidos, sem nova versão; vira documento separado, sem substituir o PDF completo) |
 | Na `main` desde 10/12 (PR #67, merge `723ba2b`) | 24 e 25 (medição e montagem por ambiente; migration `20261210120000_medicao_e_montagem_por_ambiente` aplicada em 10/12 pela porta 5432) |
 | Na `development` desde 10/12 (PR #68, merge `f4ab832`) | Etapa 5 (ponto pelo celular; migration `20261210130000_ponto_pelo_celular` aplicada em 10/12 pela porta 5432) |
+| Na `development` desde 15/12 | Etapas 4 e 6: item 21 (importar lista de compras em PDF para requisição de insumos, com prévia obrigatória — sem migration); itens 5, 9 e 11 (numeração sem reuso, trocar vendedor, margem de erro e mão de obra; migration `20261211120000_margem_erro_mao_obra` aplicada em 11/12 pela porta 5432) |
 | Ainda sem resposta | 6 e 8 (contrato) |
 | Decisão do responsável pelo projeto | Consultor ler só contratos da própria carteira; acesso da Camila; check "Workers Builds: mobieer-landing" falhando |
 
@@ -66,6 +67,8 @@ Hoje: a visita de medição (`MeasurementVisit`) tem uma data e pode cobrir vár
 
 ## Etapa 4 — Item 21: importar a lista de compras (PDF "ListaCompra")
 
+Status em 15/12: implementado na `development`. `POST /api/requisitions/shopping-list/preview` lê o PDF com as posições das colunas (reaproveita `extractPdfLines`) e devolve itens, grupos, avisos e o texto original de cada linha; `POST /api/requisitions/shopping-list` grava sempre como requisição de `INSUMOS`. A tela de requisições abre o PDF, mostra a tabela editável (descrição, tipo, quantidade, unidade, C×L×E e material) e só leva os itens ao formulário depois da conferência; nada é salvo na leitura. Sem migration: `kind`, `projectId`, `supplyType` e medidas já existiam. Testes com linhas sintéticas em `tests/lista-compras-pdf.test.ts`. Falta conferir com o PDF real de 30/11 (anonimizado), que não está no repositório.
+
 - Ler o PDF (chapas, bordas, acessórios) no backend e montar uma prévia em tabela.
 - Como as colunas saem desalinhadas na extração, a prévia é obrigatória: alguém confere e corrige antes de salvar.
 - Destino decidido: requisição de insumos da obra, com tipo (chapa → INSUMO, borda → INSUMO/fita, acessórios → FERRAGEM/ACESSORIOS).
@@ -85,10 +88,18 @@ Hoje o ponto vem da importação do aparelho (`/hr/timeclock/import`) e de marca
 
 ## Etapa 6 — Contrato e orçamento (decididos)
 
+Status em 15/12: itens 5, 9 e 11 implementados na `development`. A migração `20261211120000_margem_erro_mao_obra` foi aplicada pela porta 5432; `tsc`, 851 testes do backend, typecheck do frontend e build do frontend passaram.
+
 - **5 — Numeração:** nunca reusar número. A geração passa a olhar o maior número já emitido, incluindo cancelados e excluídos (guardar o número em uso no registro de auditoria ao excluir). Teste: sequência com cancelado no meio.
 - **9 — Trocar vendedor:** ação "Trocar vendedor" no orçamento aceito/contrato (permissão de gestão comercial). Muda o responsável do orçamento, o nome impresso no contrato e refaz as comissões em aberto para o novo vendedor; comissão já paga fica como está e gera aviso. Registro em auditoria.
 - **11 — Margem de erro e mão de obra:** dois percentuais por ambiente (com padrão da loja nas configurações) aplicados sobre o custo antes do markup. Aviso na tela de que o custo deve vir sem mão de obra. Mostrar no resultado da venda quanto é margem de erro e quanto é mão de obra. Teste: cálculo do preço com os dois percentuais.
 - **6 e 8:** aguardando resposta (o que corrigir em 26/11; quais observações e em qual contrato).
+
+Implementado em 15/12:
+
+- **5:** `contract-number.ts` passa a considerar também os números guardados na auditoria (`CONTRACT_GENERATED`, `CONTRACT_CANCELLED`, `PROJECT_DOCUMENT_DELETED`, `QUOTE_DELETED`); um contrato cancelado não devolve o número ao mesmo cliente/projeto, e a exclusão de documento guarda o número. Orçamento avança a sequência no momento da criação, então rascunho excluído não devolve número. Teste: `tests/contrato-numeracao.test.ts`.
+- **9:** `PATCH /api/commercial/quotes/:id/seller` (permissão `commercial.manage`) troca o vendedor de contrato aceito, atualiza a comissão de VENDEDOR e quem recebe as comissões em aberto no financeiro; já pagas ficam como estão e geram aviso. Bloqueia comissão consolidada. Ação "Trocar vendedor" na tela de ações do orçamento.
+- **11:** dois percentuais por ambiente (`errorMarginPercent`, `laborPercent`), com padrão da loja em Configuração de preços; mão de obra entra primeiro e a margem de erro incide sobre custo + mão de obra, antes do mark-up. O custo gravado continua sem mão de obra; o Resultado mostra os dois valores. Teste: `tests/orcamento-margem-mao-obra.test.ts`.
 
 ## Ordem sugerida
 
@@ -96,5 +107,5 @@ Hoje o ponto vem da importação do aparelho (`/hr/timeclock/import`) e de marca
 2. Pedir à Jéssica os detalhes dos itens 6 e 8.
 3. Etapa 3 (montagem e medição por ambiente) — maior impacto na operação.
 4. Etapa 5 (ponto pelo celular).
-5. Etapa 4 (lista de compras), depois da resposta sobre o destino.
-6. Etapa 6 (numeração, trocar vendedor, margem e mão de obra) e etapa 2 (PDF por ambiente).
+5. ~~Etapa 4 (lista de compras)~~ feita em 15/12 (falta só testar com o PDF real de 30/11).
+6. ~~Etapa 6 (numeração, trocar vendedor, margem e mão de obra)~~ e ~~etapa 2 (PDF por ambiente)~~ feitas; itens 6 e 8 seguem aguardando resposta.

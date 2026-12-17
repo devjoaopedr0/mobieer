@@ -2147,12 +2147,17 @@ model CommercialQuote {
   cancelReason   String?
   // venda futura: entrega bem depois do prazo normal (fim de obra, entrega do imóvel)
   futureSale        Boolean   @default(false)
+  /// obra fora do estado: por enquanto só a marcação (não muda preço nem prazo)
+  outOfState        Boolean   @default(false)
   futureReleaseDate DateTime?
   // gerado/atualizado automaticamente a partir de uma importação do Promob
   promobImportId    String?
   promobImport      PromobImport? @relation(fields: [promobImportId], references: [id], onDelete: SetNull)
   // Formação do preço (quote.rules.ts). Custos e comissões nunca saem no PDF.
   costTotal           Decimal       @default(0) @db.Decimal(14, 2)
+  /// quanto do preço veio da margem de erro e da mão de obra (só para o resultado da loja)
+  errorMarginTotal    Decimal       @default(0) @db.Decimal(14, 2)
+  laborTotal          Decimal       @default(0) @db.Decimal(14, 2)
   markup              Decimal       @default(1) @db.Decimal(8, 4)
   commissionPercent   Decimal       @default(0) @db.Decimal(6, 2)
   freight             Decimal       @default(0) @db.Decimal(14, 2)
@@ -2225,6 +2230,9 @@ model CommercialQuoteItem {
   complemento String?
   modelo      String?
   unitCost    Decimal         @default(0) @db.Decimal(14, 2)
+  /// % sobre o custo do ambiente: margem de erro e mão de obra, antes do mark-up
+  errorMarginPercent Decimal?  @db.Decimal(5, 2)
+  laborPercent        Decimal?  @db.Decimal(5, 2)
   position    Int             @default(0)
   quantity    Decimal         @db.Decimal(12, 3)
   unitPrice   Decimal         @db.Decimal(14, 2)

@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authenticate } from "../../middlewares/auth";
 import { requireAnyPermission, requirePermission } from "../../middlewares/rbac";
-import { uploadAttachment, uploadPhoto } from "../../middlewares/upload";
+import { uploadAttachment, uploadDocument, uploadPhoto } from "../../middlewares/upload";
 import * as controller from "./requisitions.controller";
 
 const router = Router();
@@ -16,6 +16,9 @@ router.post("/attachments", requirePermission("requisitions.create"), uploadAtta
 router.get("/projects", requireAnyPermission(["requisitions.create", "requisitions.edit", "requisitions.edit.all", "requisitions.cut"]), controller.projects);
 // foto da etiqueta da peça: guarda e devolve a leitura como sugestão (nada vai para o item sem confirmar)
 router.post("/label-photo", requireAnyPermission(["requisitions.create", "requisitions.edit", "requisitions.edit.all"]), uploadPhoto.single("photo"), controller.readLabel);
+// lista de compras em PDF: prévia obrigatória, nada é gravado na leitura
+router.post("/shopping-list/preview", requirePermission("requisitions.create"), uploadDocument.single("file"), controller.previewShoppingList);
+router.post("/shopping-list", requirePermission("requisitions.create"), controller.createFromShoppingList);
 router.get("/photos/:photoId/file", requirePermission("requisitions.read"), controller.photoFile);
 router.post("/", requirePermission("requisitions.create"), controller.createRequisition);
 router.get("/:id", requirePermission("requisitions.read"), controller.getRequisition);
