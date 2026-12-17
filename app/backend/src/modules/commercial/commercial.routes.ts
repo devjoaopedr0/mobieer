@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { CommercialInteractionType, CommercialLeadStatus, Prisma } from "@prisma/client";
+import { CommercialInteractionType, CommercialLeadStatus, Prisma, QuoteStatus } from "@prisma/client";
 import { authenticate } from "../../middlewares/auth";
 import { requireAnyPermission, requirePermission } from "../../middlewares/rbac";
 import { prisma } from "../../prisma";
@@ -14,6 +14,9 @@ import { sendAutomation } from "../../lib/automations";
 import { closeRate, closedWhere, defaultMonth, lostWhere } from "./closed.rules";
 import { crmClientScope } from "./clients-central.rules";
 import { channelPanel, leadStatusProblem, leadTemperature, normalizeOrigin, opportunityScore, opportunityTemperature, ORIGIN_LABEL, ORIGINS, type Origin, type Temperature } from "./crm.rules";
+import { OPEN_QUOTE_STATUSES, openQuotesList, periodRange, quotesSummary } from "../overview/indicators.rules";
+import { buildReminders } from "./reminders.rules";
+import { loadReminderData } from "./reminders.service";
 
 const router = Router();
 router.use(authenticate);
@@ -953,6 +956,111 @@ router.get(
       oppToContract: oppsTotal > 0 ? Math.round((ganhos / oppsTotal) * 1000) / 10 : 0,
       wonValue: Math.round(ganhosValor),
       leadsLost: leads.filter((l) => l.status === "LOST").length,
+    });
+  })
+);
+
+// ============================================================
+// ORÇAMENTOS EM ABERTO (pedido da Jéssica, 14/12/2026)
+// ============================================================
+const openQuoteQuery = z.object({
+  period: z.enum(["MES", "ANO", "TODOS"]).default("MES"),
+  year: z.coerce.number().int().min(2000).max(2100).optional(),
+  month: z.coerce.number().int().min(1).max(12).optional(),
+  sellerId: z.string().trim().max(64).optional(),
+});
+
+/**
+ * Orçamentos enviados e ainda não aceitos/recusados (última versão de cada um),
+ * com idade, consultor, retorno combinado e o lembrete correspondente. As regras
+ * de faixa/fechamento são as mesmas dos Indicadores da empresa.
+ */
+router.get(
+  "/open-quotes",
+  requirePermission("commercial.read"),
+  asyncHandler(async (req, res) => {
+    const input = openQuoteQuery.parse(req.query);
+    const organizationId = req.user!.organizationId;
+    const [y, m] = new Date().toLocaleDateString("en-CA", { timeZone: "America/Fortaleza" }).split("-").map(Number);
+    const year = input.year ?? y;
+    const month = input.month ?? m;
+    const range =
+      input.period === "TODOS"
+        ? { from: new Date(0), to: new Date("2100-01-01T00:00:00Z"), label: "Todo o período", prevLabel: "", months: [] as string[] }
+        : periodRange(input.period, year, month);
+
+    // quem não vê a equipe inteira fica preso à própria carteira
+    const scope = sellerScope(req);
+    const sellerId = scope.sellerId ?? input.sellerId ?? null;
+    const [rows, reminderData] = await Promise.all([
+      prisma.commercialQuote.findMany({
+        where: {
+          organizationId,
+          ...scope,
+          ...(input.sellerId && !scope.sellerId ? { sellerId: input.sellerId } : {}),
+          kind: "PADRAO",
+          versions: { none: { kind: "PADRAO" } },
+          OR: [
+            { createdAt: { gte: range.from, lt: range.to } },
+            { sentAt: { gte: range.from, lt: range.to } },
+            { approvedAt: { gte: range.from, lt: range.to } },
+            { updatedAt: { gte: range.from, lt: range.to } },
+            { status: { in: OPEN_QUOTE_STATUSES as QuoteStatus[] } },
+          ],
+        },
+        select: {
+          id: true, number: true, version: true, status: true, total: true,
+          createdAt: true, sentAt: true, approvedAt: true, updatedAt: true, validUntil: true, sellerId: true,
+          client: { select: { name: true } },
+          seller: { select: { id: true, name: true } },
+          opportunity: { select: { nextAction: true, nextActionAt: true } },
+        },
+      }),
+      loadReminderData({ organizationId, sellerId }),
+    ]);
+
+    const now = new Date();
+    const mapped = rows.map((q) => ({
+      ...q,
+      total: money(q.total),
+      client: q.client.name,
+      seller: q.seller.name,
+      nextAction: q.opportunity?.nextAction ?? null,
+      nextActionAt: q.opportunity?.nextActionAt ?? null,
+    }));
+    const summary = quotesSummary(mapped, range.from, range.to, now);
+    const reminders: Record<string, { label: string; detail: string; days: number }> = {};
+    for (const r of buildReminders(reminderData, now)) {
+      if (!r.link.startsWith("/comercial/orcamentos/")) continue;
+      reminders[r.link.slice("/comercial/orcamentos/".length)] = { label: r.label, detail: r.detail, days: r.days };
+    }
+    const list = openQuotesList(mapped, now, range.from, range.to).map((q) => ({
+      id: q.id,
+      number: q.number,
+      version: q.version,
+      client: q.client,
+      seller: q.seller,
+      sellerId: q.sellerId,
+      total: q.total,
+      sentAt: q.sentAt,
+      validUntil: q.validUntil,
+      ageDays: q.ageDays,
+      bucket: q.bucket,
+      nextReturn: q.nextReturn,
+      nextAction: q.nextAction,
+      reminder: reminders[q.id] ?? null,
+    }));
+    const sellers = [...new Map(mapped.map((q) => [q.sellerId, { id: q.sellerId, name: q.seller }])).values()]
+      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+
+    return ok(res, {
+      period: input.period,
+      year,
+      month,
+      label: range.label,
+      summary: { ...summary, lostValue: summary.rejected.total },
+      sellers,
+      rows: list,
     });
   })
 );

@@ -43,6 +43,7 @@ import {
   CalendarRange,
   Scale,
   Clock,
+  Smartphone,
 } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import { cn } from "@/lib/utils";
@@ -92,6 +93,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Meu planner e notas", to: "/meu-espaco", icon: NotebookPen },
       { label: "Minhas tarefas", to: "/minhas-tarefas", icon: ListTodo, permission: "organization.read" },
       { label: "Meu ponto", to: "/meu-ponto", icon: Clock, permission: "hr.timeclock.self" },
+      { label: "Instalar no celular", to: "/instalar", icon: Smartphone },
       { label: "Agenda", to: "/agenda", icon: CalendarDays, permission: "agenda.read" },
       { label: "Quadros da equipe", to: "/organizacao", icon: SquareKanban, permission: "organization.read" },
       { label: "Semana da Mobieer", to: "/semana", icon: CalendarDays, permission: "organization.read" },

@@ -485,6 +485,7 @@ function QuoteEditor({ quote, source, config }: { quote: Quote | null; source: Q
           futureSale: false,
           futureReleaseDate: "",
           splitPayment: false,
+          outOfState: false,
           parts: [],
         }
   );

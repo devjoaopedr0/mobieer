@@ -93,6 +93,15 @@ export const AGE_BUCKETS = [
   { key: "MAIS_30", label: "mais de 30 dias", max: Infinity },
 ] as const;
 
+/** Idade em dias desde o envio (ou da criação, se ainda não foi enviado). */
+export const quoteAgeDays = (q: Pick<QuoteRow, "sentAt" | "createdAt">, now: Date) =>
+  Math.max(0, Math.floor((now.getTime() - (q.sentAt ?? q.createdAt).getTime()) / 86_400_000));
+
+/** Faixa de idade usada no painel de orçamentos em aberto. */
+export function ageBucket(days: number) {
+  return (AGE_BUCKETS.find((b) => days <= b.max) ?? AGE_BUCKETS[AGE_BUCKETS.length - 1]).key;
+}
+
 export function quotesSummary(rows: QuoteRow[], from: Date, to: Date, now: Date) {
   const created = rows.filter((q) => inRange(q.createdAt, from, to));
   const sent = rows.filter((q) => inRange(q.sentAt, from, to));
@@ -100,10 +109,9 @@ export function quotesSummary(rows: QuoteRow[], from: Date, to: Date, now: Date)
   const rejected = rows.filter((q) => q.status === "REJECTED" && inRange(q.updatedAt, from, to));
   const open = rows.filter((q) => OPEN_QUOTE_STATUSES.includes(q.status));
   const sum = (l: QuoteRow[]) => r2(l.reduce((s, q) => s + q.total, 0));
-  const ageDays = (q: QuoteRow) => Math.max(0, Math.floor((now.getTime() - (q.sentAt ?? q.createdAt).getTime()) / 86400000));
   const aging = AGE_BUCKETS.map((b, i) => {
     const min = i === 0 ? 0 : AGE_BUCKETS[i - 1].max + 1;
-    const l = open.filter((q) => ageDays(q) >= min && ageDays(q) <= b.max);
+    const l = open.filter((q) => quoteAgeDays(q, now) >= min && quoteAgeDays(q, now) <= b.max);
     return { key: b.key, label: b.label, count: l.length, total: sum(l) };
   });
   const bySeller = new Map<string, { seller: string; count: number; total: number }>();
@@ -123,6 +131,28 @@ export function quotesSummary(rows: QuoteRow[], from: Date, to: Date, now: Date)
     closingRatePct: decided ? Math.round((approved.length / decided) * 1000) / 10 : null,
     open: { count: open.length, total: sum(open), aging, bySeller: [...bySeller.values()].sort((a, b) => b.total - a.total) },
   };
+}
+
+export type OpenQuoteInput = QuoteRow & {
+  id: string;
+  number: string;
+  version: number;
+  client: string;
+  validUntil: Date | null;
+  nextAction?: string | null;
+  nextActionAt?: Date | null;
+};
+
+/** Orçamentos enviados e ainda sem resposta: mais antigos primeiro, com idade e faixa. */
+export function openQuotesList<T extends OpenQuoteInput>(rows: T[], now: Date, from?: Date, to?: Date) {
+  return rows
+    .filter((q) => OPEN_QUOTE_STATUSES.includes(q.status))
+    .filter((q) => !from || !to || inRange(q.sentAt ?? q.createdAt, from, to))
+    .map((q) => {
+      const ageDays = quoteAgeDays(q, now);
+      return { ...q, ageDays, bucket: ageBucket(ageDays), nextReturn: q.nextActionAt ?? null };
+    })
+    .sort((a, b) => b.ageDays - a.ageDays || b.total - a.total);
 }
 
 // ---------------------------------------------------------------- financeiro

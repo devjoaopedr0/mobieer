@@ -32,6 +32,7 @@ import { LeadDialog } from "@/components/lead-dialog";
 import { CommissionsPanel } from "@/components/crm-commissions";
 import { CommercialMyDay } from "@/components/commercial-my-day";
 import { CommercialActivities } from "@/components/commercial-activities";
+import { OpenQuotesPanel } from "@/components/open-quotes-panel";
 
 const LEAD_STATUS: Record<string, string> = {
   NEW: "Novo", CONTACTED: "Contatado", QUALIFIED: "Qualificado", CONVERTED: "Convertido", LOST: "Perdido",
@@ -200,6 +201,7 @@ export function CommercialPage() {
           <TabsTrigger value="funil">Funil ({oppList.length})</TabsTrigger>
           <TabsTrigger value="lembretes">Lembretes{reminders.data?.data.total ? ` (${reminders.data.data.total})` : ""}</TabsTrigger>
           <TabsTrigger value="orcamentos">Orçamentos</TabsTrigger>
+          <TabsTrigger value="orcamentos-abertos">Em aberto</TabsTrigger>
           <TabsTrigger value="contratos">Contratos</TabsTrigger>
           <TabsTrigger value="carteira">Carteira</TabsTrigger>
           <TabsTrigger value="indicadores">Indicadores e RT</TabsTrigger>
@@ -273,6 +275,9 @@ export function CommercialPage() {
         </TabsContent>
         <TabsContent value="orcamentos">
           <QuotesTab />
+        </TabsContent>
+        <TabsContent value="orcamentos-abertos">
+          <OpenQuotesPanel canSeeAll={canSeeAll} />
         </TabsContent>
         <TabsContent value="contratos">
           <ContractsTab />

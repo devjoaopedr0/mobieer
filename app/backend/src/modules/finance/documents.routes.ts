@@ -572,6 +572,16 @@ router.post(
     const organizationId = req.user!.organizationId;
     await validateLinks(input, organizationId);
 
+    // mesmo código de barras/linha digitável não pode ser lançado em dobro
+    const docNumber = txt(input.docNumber);
+    if (docNumber && (input.docType === "BOLETO" || input.docType === "FATURA")) {
+      const dup = await prisma.financeTransaction.findFirst({
+        where: { organizationId, docNumber, status: { not: FinanceStatus.CANCELADO } },
+        select: { id: true },
+      });
+      if (dup) throw new BadRequestError("Este boleto já foi lançado (mesmo código de barras). Confira para não lançar em dobro.");
+    }
+
     const doc = await prisma.financeTransaction.create({
       data: {
         organizationId,
@@ -985,7 +995,12 @@ router.post(
       const hit = list.find((s) => s.cnpj!.replace(/\D/g, "") === docDigits);
       if (hit) supplier = { id: hit.id, name: hit.name };
     }
-    return ok(res, { boleto, beneficiary, supplier, items });
+    // mesmo código de barras/linha digitável já lançado = boleto em dobro
+    const duplicate = await prisma.financeTransaction.findFirst({
+      where: { organizationId: req.user!.organizationId, docNumber: boleto.line.slice(0, 80), status: { not: FinanceStatus.CANCELADO } },
+      select: { id: true, docNumber: true, amount: true, dueDate: true, status: true, category: true, description: true },
+    });
+    return ok(res, { boleto, beneficiary, supplier, items, duplicate: duplicate ? { ...duplicate, amount: money(duplicate.amount) } : null });
   })
 );
 
