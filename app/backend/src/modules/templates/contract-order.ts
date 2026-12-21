@@ -23,7 +23,8 @@ export type ContractOrder = {
   seller: string;
   /** data da venda: o aceite, ou a emissão se ainda não foi aceito */
   soldAt: Date;
-  items: { code: string; room: string; line: string; deadline: string; total: number; corpo: string; porta: string; puxador: string; obs: string }[];
+  /** description: a especificação do ambiente escrita no orçamento (vazia quando é só o nome do ambiente) */
+  items: { code: string; room: string; line: string; deadline: string; total: number; corpo: string; porta: string; puxador: string; obs: string; description?: string }[];
   subtotal: number;
   discount: number;
   total: number;
@@ -106,6 +107,7 @@ export async function loadContractOrder(organizationId: string, quoteId: string)
       porta: it.porta ?? "",
       puxador: it.puxador ?? "",
       obs: [it.complemento, it.modelo].filter(Boolean).join(" · "),
+      description: roomSpec(it.room, it.description),
     })),
     subtotal: num(q.subtotal),
     discount: num(q.discount),
@@ -123,6 +125,15 @@ export async function loadContractOrder(organizationId: string, quoteId: string)
     notes: quoteObservations(doc.mandatoryNote, q.notes),
   };
 }
+
+/** Especificação do ambiente no contrato: a descrição do orçamento, sem repetir o nome do ambiente. */
+export function roomSpec(room: string | null | undefined, description: string | null | undefined): string {
+  const d = (description ?? "").replace(/\s*\n+\s*/g, " · ").trim();
+  return d && d.toLowerCase() !== (room ?? "").trim().toLowerCase() ? d : "";
+}
+
+/** Linhas do quadro das especificações: só os ambientes que têm descrição. */
+export const specRows = (o: ContractOrder) => o.items.filter((it) => it.description).map((it) => [it.code, it.room, it.description ?? ""]);
 
 /** Quadro "Resumo do pedido": ambientes com valor, total e acabamentos. */
 export function drawOrderBlock(doc: Doc, o: ContractOrder) {
@@ -171,6 +182,21 @@ export function drawOrderBlock(doc: Doc, o: ContractOrder) {
     true
   );
   doc.y += 8;
+  const specs = specRows(o);
+  if (specs.length) {
+    brandTable(
+      doc,
+      [
+        { label: "ITEM", w: 0.08, align: "center", bold: true },
+        { label: "AMBIENTE", w: 0.22, size: 8, bold: true },
+        { label: "ESPECIFICAÇÃO DO AMBIENTE", w: 0.7, size: 8 },
+      ],
+      specs,
+      16,
+      true
+    );
+    doc.y += 8;
+  }
   if (!o.notes.length) return;
   ensureSpace(doc, 30);
   brandOneLine(doc, "OBSERVAÇÕES", L, doc.y, W, { size: 7.5, bold: true, color: BRAND.muted });
