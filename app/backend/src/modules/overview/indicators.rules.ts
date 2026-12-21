@@ -82,6 +82,19 @@ export type QuoteRow = {
   approvedAt: Date | null;
   updatedAt: Date;
   seller: string;
+  /** recusa: quando e por quê (orçamentos recusados antes do motivo existir ficam sem) */
+  rejectedAt?: Date | null;
+  lostReasonCode?: string | null;
+};
+
+export const LOST_REASON_LABEL: Record<string, string> = {
+  PRECO: "Preço",
+  PRAZO: "Prazo",
+  CONCORRENCIA: "Concorrência",
+  SEM_RESPOSTA: "Sem resposta",
+  DESISTIU: "Desistiu",
+  ESCOPO: "Escopo",
+  OUTRO: "Outro",
 };
 
 /** Orçamento enviado e ainda sem resposta do cliente. */
@@ -106,7 +119,7 @@ export function quotesSummary(rows: QuoteRow[], from: Date, to: Date, now: Date)
   const created = rows.filter((q) => inRange(q.createdAt, from, to));
   const sent = rows.filter((q) => inRange(q.sentAt, from, to));
   const approved = rows.filter((q) => q.status === "APPROVED" && inRange(q.approvedAt, from, to));
-  const rejected = rows.filter((q) => q.status === "REJECTED" && inRange(q.updatedAt, from, to));
+  const rejected = rows.filter((q) => q.status === "REJECTED" && inRange(q.rejectedAt ?? q.updatedAt, from, to));
   const open = rows.filter((q) => OPEN_QUOTE_STATUSES.includes(q.status));
   const sum = (l: QuoteRow[]) => r2(l.reduce((s, q) => s + q.total, 0));
   const aging = AGE_BUCKETS.map((b, i) => {
@@ -127,10 +140,23 @@ export function quotesSummary(rows: QuoteRow[], from: Date, to: Date, now: Date)
     created: { count: created.length, total: sum(created) },
     sent: { count: sent.length, total: sum(sent) },
     approved: { count: approved.length, total: sum(approved) },
-    rejected: { count: rejected.length, total: sum(rejected) },
+    rejected: { count: rejected.length, total: sum(rejected), byReason: rejectedByReason(rejected) },
     closingRatePct: decided ? Math.round((approved.length / decided) * 1000) / 10 : null,
     open: { count: open.length, total: sum(open), aging, bySeller: [...bySeller.values()].sort((a, b) => b.total - a.total) },
   };
+}
+
+/** Recusados por motivo, do mais frequente; os antigos, sem motivo, ficam em "Não informado". */
+export function rejectedByReason(rows: QuoteRow[]) {
+  const m = new Map<string, { code: string; label: string; count: number; total: number }>();
+  for (const q of rows) {
+    const code = q.lostReasonCode ?? "NAO_INFORMADO";
+    const r = m.get(code) ?? { code, label: LOST_REASON_LABEL[code] ?? "Não informado", count: 0, total: 0 };
+    r.count++;
+    r.total = r2(r.total + q.total);
+    m.set(code, r);
+  }
+  return [...m.values()].sort((a, b) => b.count - a.count || b.total - a.total);
 }
 
 export type OpenQuoteInput = QuoteRow & {

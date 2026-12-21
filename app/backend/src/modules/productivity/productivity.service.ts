@@ -6,6 +6,8 @@ import { prisma } from "../../prisma";
 import { buildMirror, computeHourBank, parseWorkWeeks } from "../hr/timeclock.service";
 import { holidaysForYear } from "../hr/holidays.service";
 import type { MonthRange, RawUserMonth } from "./productivity.rules";
+import { PRODUCTION_SECTORS, SECTOR_LABEL, type ProductionSector } from "../production/shopfloor.service";
+import { stepKeyOf, stepMetrics, type StepDone } from "./step-metrics.rules";
 
 const empty = (): RawUserMonth => ({ activities: [], timeLogs: [], stepsCompleted: 0, tasks: [], clock: null });
 
@@ -70,4 +72,34 @@ export async function loadMonth(organizationId: string, range: MonthRange, userI
     }
   }
   return out;
+}
+
+/** Peças concluídas por etapa no mês: leitura do setor (chão de fábrica) e etapas do roteiro da peça. */
+export async function loadStepMetrics(organizationId: string, range: MonthRange) {
+  const inMonth = { gte: range.start, lt: range.end };
+  const [events, route] = await Promise.all([
+    prisma.productionItemEvent.findMany({
+      where: { action: "COMPLETE", sector: { not: null }, createdAt: inMonth, item: { organizationId } },
+      select: { itemId: true, sector: true, item: { select: { quantidade: true } }, createdBy: { select: { name: true } } },
+    }),
+    prisma.pieceStepProgress.findMany({
+      where: { status: "DONE", doneAt: inMonth, item: { organizationId } },
+      select: { itemId: true, item: { select: { quantidade: true } }, doneBy: { select: { name: true } }, routeStep: { select: { name: true, position: true } } },
+    }),
+  ]);
+  const sectorKeys = new Map(PRODUCTION_SECTORS.map((s) => [stepKeyOf(SECTOR_LABEL[s]), s]));
+  const rows: StepDone[] = [
+    ...events.map((e) => {
+      const s = e.sector as ProductionSector;
+      return { key: s, label: SECTOR_LABEL[s] ?? s, order: PRODUCTION_SECTORS.indexOf(s), itemId: e.itemId, units: e.item.quantidade || 1, person: e.createdBy?.name ?? null };
+    }),
+    ...route.map((p) => {
+      // etapa do roteiro com o mesmo nome de um setor (ex.: "Corte") soma com ele
+      const sector = sectorKeys.get(stepKeyOf(p.routeStep.name));
+      return sector
+        ? { key: sector, label: SECTOR_LABEL[sector], order: PRODUCTION_SECTORS.indexOf(sector), itemId: p.itemId, units: p.item.quantidade || 1, person: p.doneBy?.name ?? null }
+        : { key: `ROTA:${stepKeyOf(p.routeStep.name)}`, label: p.routeStep.name, order: 100 + p.routeStep.position, itemId: p.itemId, units: p.item.quantidade || 1, person: p.doneBy?.name ?? null };
+    }),
+  ];
+  return stepMetrics(rows);
 }

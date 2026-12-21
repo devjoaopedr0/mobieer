@@ -28,7 +28,7 @@ type Data = {
   prevLabel: string;
   sales: { count: number; total: number; ticket: number | null; prevCount: number; prevTotal: number; change: number | null; bySeller: { seller: string; count: number; total: number }[]; byMonth: { month: string; total: number }[] };
   quotes: {
-    created: Money; sent: Money; approved: Money; rejected: Money; closingRatePct: number | null;
+    created: Money; sent: Money; approved: Money; rejected: Money & { byReason?: { code: string; label: string; count: number; total: number }[] }; closingRatePct: number | null;
     open: { count: number; total: number; aging: { key: string; label: string; count: number; total: number }[]; bySeller: { seller: string; count: number; total: number }[] };
   };
   finance: Fin;
@@ -183,6 +183,12 @@ export function IndicatorsPage() {
                   { name: "Aceitos", value: `${d.quotes.approved.count} · ${formatCurrency(d.quotes.approved.total)}` },
                   { name: "Recusados", value: `${d.quotes.rejected.count} · ${formatCurrency(d.quotes.rejected.total)}` },
                 ]} />
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader className="pb-2"><CardTitle className="text-base">Por que o cliente não quis</CardTitle></CardHeader>
+              <CardContent>
+                <List empty="Nenhum orçamento recusado no período." rows={(d.quotes.rejected.byReason ?? []).map((r) => ({ name: r.label, detail: `${r.count}`, value: formatCurrency(r.total) }))} />
               </CardContent>
             </Card>
             <Card>

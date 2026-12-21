@@ -820,7 +820,7 @@ router.patch(
   "/:id/status",
   requirePermission("commercial.quotes.manage"),
   asyncHandler(async (req, res) => {
-    const { status, generateFinance: wantsFinance, reason, financeAdjustments, financeRows, commissions } = z
+    const { status, generateFinance: wantsFinance, reason, financeAdjustments, financeRows, commissions, lostReasonCode } = z
       .object({
         status: z.enum(["DRAFT", "SENT", "NEGOTIATION", "APPROVED", "REJECTED", "CANCELLED"]),
         generateFinance: z.boolean().default(true),
@@ -830,6 +830,8 @@ router.patch(
         // comissões acertadas na janela de aceite (o preço não muda)
         commissions: commissionsSchema.optional(),
         reason: z.string().trim().max(500).optional().nullable(),
+        // cliente recusou: o motivo é obrigatório (vira métrica)
+        lostReasonCode: z.enum(["PRECO", "PRAZO", "CONCORRENCIA", "SEM_RESPOSTA", "DESISTIU", "ESCOPO", "OUTRO"]).optional().nullable(),
       })
       .parse(req.body);
     const cur = await findQuote(req, req.params.id);
@@ -845,6 +847,9 @@ router.patch(
     });
     if (blocked) throw new ForbiddenError(blocked);
     if (leaving && status === "CANCELLED" && !reason) throw new BadRequestError("Diga o motivo do cancelamento do contrato");
+    const rejecting = status === "REJECTED" && cur.status !== "REJECTED";
+    if (rejecting && !lostReasonCode) throw new BadRequestError("Escolha o motivo de o cliente não querer o orçamento");
+    if (rejecting && lostReasonCode === "OUTRO" && !reason) throw new BadRequestError("Motivo \"Outro\": escreva qual foi");
     const fixing = accepting && commissions !== undefined;
     if (fixing) await checkRefs(req.user!.organizationId, { clientId: cur.clientId, commissions });
     const data: Prisma.CommercialQuoteUpdateInput = { status, ...(fixing ? commissionUpdate(cur, commissions).data : {}) };
@@ -854,6 +859,15 @@ router.patch(
       data.competenceDate = new Date();
       data.cancelledAt = null;
       data.cancelReason = null;
+    }
+    if (rejecting) {
+      data.rejectedAt = new Date();
+      data.lostReasonCode = lostReasonCode;
+      data.lostReason = reason || null;
+    } else if (status !== "REJECTED") {
+      data.rejectedAt = null;
+      data.lostReasonCode = null;
+      data.lostReason = null;
     }
     if (status === "CANCELLED") {
       data.cancelledAt = new Date();
