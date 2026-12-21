@@ -23,6 +23,7 @@ import { LeadTimesCard } from "@/components/lead-times";
 import { FactoryStepsOverview, ProductionStepsCard } from "@/components/production-steps";
 import { ProductionBoard } from "@/components/production-board";
 import { ProductionFrontsCard } from "@/components/production-fronts";
+import { ProductionRoomsCard } from "@/components/production-rooms";
 import { LegacyProductionDialog, ProductionFilesCard } from "@/components/production-files";
 import { ProductionReworkCard, ProductionReworkOverview } from "@/components/production-rework";
 
@@ -381,6 +382,7 @@ export function ProductionProjectPanel({ projectId, canManage }: { projectId: st
         </CardContent>
       </Card>
 
+      <ProductionRoomsCard projectId={projectId} canEdit={canManage || can("production.steps")} />
       <ProductionStepsCard projectId={projectId} canEdit={canManage || can("production.steps")} />
       <PieceRouteCard projectId={projectId} canEdit={canManage || can("production.steps")} />
       <ProductionFrontsCard projectId={projectId} canEdit={canManage || can("production.steps")} />

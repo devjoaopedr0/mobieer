@@ -3278,6 +3278,7 @@ model ProductionOrder {
   dispatchChecklist   DispatchChecklist?
   steps               ProductionStep[]
   fronts              ProductionFront[]
+  rooms               ProductionRoom[]
   files               ProductionFile[]
 
   @@index([organizationId, stage])
@@ -4316,6 +4317,26 @@ model ProductionFront {
   updatedAt     DateTime        @default(now())
 
   @@unique([orderId, front])
+}
+
+/// Ambiente do pedido na fábrica: a loja muitas vezes produz um ambiente de cada vez.
+/// Situação, etapa em que está, prazo e observação; as peças contam pelo campo "ambiente".
+model ProductionRoom {
+  id          String             @id @default(cuid())
+  orderId     String
+  order       ProductionOrder    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  room        String
+  position    Int                @default(0)
+  status      String             @default("PENDING") // PENDING | IN_PROGRESS | DONE
+  step        ProductionStepKey?
+  dueAt       DateTime?
+  notes       String?
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@unique([orderId, room])
 }
 
 /// Linha de uma fatura de cartão: onde foi gasto e quanto.
