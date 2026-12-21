@@ -97,6 +97,60 @@ export function ProductivityPage() {
   );
 }
 
+type StepMetric = { key: string; label: string; pieces: number; units: number; people: { name: string; pieces: number; units: number }[] };
+
+/** Peças por etapa da fábrica no mês (corte, fita de borda, furação…), com quem fez e o mês anterior. */
+function StepsCard({ month }: { month: string }) {
+  const q = useQuery({
+    queryKey: ["productivity", "steps", month],
+    queryFn: () => apiGet<{ data: { steps: StepMetric[]; previous: { key: string; pieces: number }[] } }>("/productivity/steps", { month }),
+  });
+  const d = q.data?.data;
+  return (
+    <Card>
+      <CardHeader className="py-3">
+        <CardTitle className="text-base">Produção por etapa no mês</CardTitle>
+        <p className="text-xs text-muted-foreground">Peças concluídas em cada etapa (leitura do setor ou etapa do roteiro marcada como feita). Peça com quantidade maior que 1 conta as unidades à parte.</p>
+      </CardHeader>
+      <CardContent className="overflow-x-auto p-0">
+        {q.isLoading ? (
+          <p className="px-4 py-6 text-sm text-muted-foreground">Carregando…</p>
+        ) : !d ? (
+          <p className="px-4 py-6 text-sm text-destructive">{errorMessage(q.error, "Falha ao carregar a produção por etapa")}</p>
+        ) : !d.steps.length ? (
+          <p className="px-4 py-6 text-sm text-muted-foreground">Nenhuma etapa de peça concluída neste mês.</p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Etapa</TableHead>
+                <TableHead className="text-right">Peças</TableHead>
+                <TableHead className="text-right">Unidades</TableHead>
+                <TableHead className="text-right">Mês anterior</TableHead>
+                <TableHead>Quem fez</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {d.steps.map((s) => {
+                const before = d.previous.find((p) => p.key === s.key)?.pieces ?? 0;
+                return (
+                  <TableRow key={s.key}>
+                    <TableCell className="font-medium">{s.label}</TableCell>
+                    <TableCell className="text-right">{s.pieces}</TableCell>
+                    <TableCell className="text-right">{s.units}</TableCell>
+                    <TableCell className="text-right text-muted-foreground">{before}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{s.people.map((p) => `${p.name} (${p.pieces})`).join(" · ")}</TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function TeamView({ month, onOpen }: { month: string; onOpen: (id: string) => void }) {
   const q = useQuery({ queryKey: ["productivity", "team", month], queryFn: () => apiGet<{ data: Team }>("/productivity", { month }) });
   if (q.isLoading) return <PageSkeleton />;
@@ -112,6 +166,7 @@ function TeamView({ month, onOpen }: { month: string; onOpen: (id: string) => vo
         <KpiCard title="Horas apontadas" value={hours(d.totals.productionMinutes)} icon={Clock} />
         <KpiCard title="Tarefas vencidas em aberto" value={d.totals.tasksOverdueOpen} icon={ListChecks} />
       </div>
+      <StepsCard month={month} />
       <Card>
         <CardHeader className="py-3">
           <CardTitle className="text-base">Equipe — {d.totals.people} pessoa(s) com registro no mês</CardTitle>

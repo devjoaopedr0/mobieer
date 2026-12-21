@@ -34,6 +34,12 @@ type QuoteDocumentConfig = { supplier: string; line: string; deliveryDays: numbe
 /** itens especiais: palavras que os sugerem pelo nome do ambiente e se o preço leva o % de comissão */
 type SpecialItemsConfig = { keywords: string[]; commissionInPrice: boolean };
 type PricingConfig = { defaultMarkup: number; defaultFreightPercent?: number; defaultTaxPercent?: number; defaultErrorMarginPercent?: number; defaultLaborPercent?: number; minScore: number; validityDays: number; commissionRoles: CommissionRole[]; financingPlans: FinancingPlan[]; document: QuoteDocumentConfig; specialItems?: SpecialItemsConfig };
+/** motivo de o cliente não querer: o mesmo das oportunidades perdidas */
+const LOST_REASONS = [
+  ["PRECO", "Preço"], ["PRAZO", "Prazo"], ["CONCORRENCIA", "Concorrência"], ["SEM_RESPOSTA", "Sem resposta"],
+  ["DESISTIU", "Desistiu"], ["ESCOPO", "Escopo"], ["OUTRO", "Outro"],
+] as const;
+
 type Approval = "NOT_REQUIRED" | "PENDING" | "APPROVED" | "REJECTED";
 type QuoteStatus = "DRAFT" | "SENT" | "VIEWED" | "NEGOTIATION" | "APPROVED" | "REJECTED" | "EXPIRED" | "CANCELLED";
 
@@ -84,6 +90,8 @@ type Quote = {
   parentId?: string | null;
   competenceDate?: string | null;
   cancelReason?: string | null;
+  lostReasonCode?: string | null;
+  lostReason?: string | null;
   futureSale?: boolean;
   futureReleaseDate?: string | null;
   outOfState?: boolean;
@@ -612,6 +620,9 @@ function QuoteEditor({ quote, source, config }: { quote: Quote | null; source: Q
             : "Adendo de contrato: inclua só o que foi acrescentado."}{" "}
           Ao ser aceito, lança no financeiro apenas o valor do adendo.
         </p>
+      )}
+      {quote?.status === "REJECTED" && quote.lostReasonCode && (
+        <p className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">Cliente não quis: {LOST_REASONS.find(([v]) => v === quote.lostReasonCode)?.[1] ?? quote.lostReasonCode}{quote.lostReason ? ` — ${quote.lostReason}` : ""}</p>
       )}
       {quote?.status === "CANCELLED" && quote.cancelReason && (
         <p className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">Cancelado: {quote.cancelReason}</p>
@@ -1205,6 +1216,7 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
   const [deciding, setDeciding] = useState<"APPROVE" | "REJECT" | null>(null);
   const [accepting, setAccepting] = useState(false);
   const [competence, setCompetence] = useState<string | null>(null);
+  const [rejecting, setRejecting] = useState(false); const [lostCode, setLostCode] = useState(""); const [lostNote, setLostNote] = useState("");
   const [changingSeller, setChangingSeller] = useState(false); const [newSellerId, setNewSellerId] = useState("");
   const [withFinance, setWithFinance] = useState(true);
   // ajustes de data e de comissão feitos na janela de aceite
@@ -1258,7 +1270,11 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
         setAccepting(false);
         return r.message;
       }
-      if (action === "rejected") return (await apiPatch<{ message: string }>(`${base}/status`, { status: "REJECTED" })).message;
+      if (action === "rejected") {
+        const r = await apiPatch<{ message: string }>(`${base}/status`, { status: "REJECTED", lostReasonCode: lostCode, reason: lostNote.trim() || null });
+        setRejecting(false); setLostCode(""); setLostNote("");
+        return r.message;
+      }
       if (action === "cancelContract") {
         const reason = prompt("Motivo do cancelamento do contrato:");
         if (!reason?.trim()) throw new Error("Cancelamento não feito: informe o motivo");
@@ -1347,7 +1363,7 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
             {!["APPROVED", "REJECTED", "CANCELLED"].includes(quote.status) && (
               <div className="grid grid-cols-2 gap-2">
                 <Button size="sm" variant="outline" className="text-success" disabled={!released || run.isPending} onClick={() => setAccepting(true)}>Cliente aceitou</Button>
-                <Button size="sm" variant="outline" className="text-destructive" disabled={run.isPending} onClick={() => run.mutate("rejected")}>Cliente recusou</Button>
+                <Button size="sm" variant="outline" className="text-destructive" disabled={run.isPending} onClick={() => setRejecting(true)}>Cliente recusou</Button>
               </div>
             )}
             <Button size="sm" variant="outline" disabled={run.isPending} onClick={() => run.mutate("version")}>
@@ -1407,6 +1423,30 @@ function QuoteActions({ quote, onChanged }: { quote: Quote; onChanged: () => voi
             <DialogFooter>
               <Button variant="outline" onClick={() => setCompetence(null)}>Cancelar</Button>
               <Button disabled={!competence || run.isPending} onClick={() => run.mutate("competence")}>Transferir</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+      {rejecting && (
+        <Dialog open onOpenChange={(v) => !v && setRejecting(false)}>
+          <DialogContent>
+            <DialogHeader><DialogTitle>Cliente recusou o orçamento</DialogTitle></DialogHeader>
+            <p className="text-sm text-muted-foreground">O motivo entra nos Indicadores da empresa, em "Por que o cliente não quis".</p>
+            <div className="space-y-2">
+              <Label>Motivo</Label>
+              <Select value={lostCode || "NONE"} onValueChange={(v) => setLostCode(v === "NONE" ? "" : v)}>
+                <SelectTrigger><SelectValue placeholder="Escolha o motivo" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="NONE">Escolha o motivo</SelectItem>
+                  {LOST_REASONS.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Label>Detalhe {lostCode === "OUTRO" ? "(obrigatório)" : "(opcional)"}</Label>
+              <Textarea rows={2} maxLength={500} placeholder="Ex.: fechou com outra loja por R$ 3 mil a menos" value={lostNote} onChange={(e) => setLostNote(e.target.value)} />
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setRejecting(false)}>Cancelar</Button>
+              <Button variant="destructive" disabled={!lostCode || (lostCode === "OUTRO" && !lostNote.trim()) || run.isPending} onClick={() => run.mutate("rejected")}>Registrar recusa</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

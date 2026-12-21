@@ -2149,6 +2149,10 @@ model CommercialQuote {
   futureSale        Boolean   @default(false)
   /// obra fora do estado: por enquanto só a marcação (não muda preço nem prazo)
   outOfState        Boolean   @default(false)
+  /// cliente recusou: quando, o motivo (o mesmo das oportunidades perdidas) e o detalhe
+  rejectedAt        DateTime?
+  lostReasonCode    LostReason?
+  lostReason        String?
   futureReleaseDate DateTime?
   // gerado/atualizado automaticamente a partir de uma importação do Promob
   promobImportId    String?

@@ -64,9 +64,9 @@ async function load(organizationId: string, p: ReturnType<typeof parsePeriod>) {
     prisma.commercialQuote.findMany({
       where: {
         organizationId,
-        OR: [{ createdAt: { gte: from, lt: to } }, { sentAt: { gte: from, lt: to } }, { approvedAt: { gte: from, lt: to } }, { updatedAt: { gte: from, lt: to } }, { status: { in: ["SENT", "VIEWED", "NEGOTIATION"] } }],
+        OR: [{ createdAt: { gte: from, lt: to } }, { sentAt: { gte: from, lt: to } }, { approvedAt: { gte: from, lt: to } }, { updatedAt: { gte: from, lt: to } }, { rejectedAt: { gte: from, lt: to } }, { status: { in: ["SENT", "VIEWED", "NEGOTIATION"] } }],
       },
-      select: { status: true, total: true, createdAt: true, sentAt: true, approvedAt: true, updatedAt: true, seller: { select: { name: true } } },
+      select: { status: true, total: true, createdAt: true, sentAt: true, approvedAt: true, updatedAt: true, rejectedAt: true, lostReasonCode: true, seller: { select: { name: true } } },
     }),
     financeRows(organizationId, from, to),
     financeRows(organizationId, prevFrom, prevTo),

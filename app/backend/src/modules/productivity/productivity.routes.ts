@@ -14,7 +14,7 @@ import { asyncHandler } from "../../utils/asyncHandler";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../../utils/ApiError";
 import { ok } from "../../utils/response";
 import { computeIndicators, factualSummary, goalProgress, hasData, lastMonths, monthRange, previousMonth } from "./productivity.rules";
-import { loadMonth } from "./productivity.service";
+import { loadMonth, loadStepMetrics } from "./productivity.service";
 
 const router = Router();
 router.use(authenticate);
@@ -89,6 +89,18 @@ router.get(
       },
       rows,
     });
+  })
+);
+
+// GET /api/productivity/steps?month=YYYY-MM — peças por etapa (corte, fita de borda…) e quem fez, com o mês anterior
+router.get(
+  "/steps",
+  requirePermission("productivity.read"),
+  asyncHandler(async (req, res) => {
+    const range = monthOf(req);
+    const prevRange = monthRange(previousMonth(range.month));
+    const [steps, previous] = await Promise.all([loadStepMetrics(req.user!.organizationId, range), loadStepMetrics(req.user!.organizationId, prevRange)]);
+    return ok(res, { month: range.month, steps, previous: previous.map((s) => ({ key: s.key, pieces: s.pieces, units: s.units })) });
   })
 );
 
