@@ -65,8 +65,37 @@ function payLinesOf(html: string): Map<string, DocBlock> {
   }
   return out;
 }
+/** Linhas dos valores do pedido (total dos ambientes, desconto, total): acompanham o orçamento, como o quadro. */
+const TOTAL_LABELS = ["Total dos ambientes:", "Desconto:", "VALOR TOTAL DO PEDIDO:"];
+const isTotalLine = (b: DocBlock) => b.t === "p" && TOTAL_LABELS.some((l) => plainOf(b).startsWith(l));
+function totalLinesOf(html: string): DocBlock[] {
+  const div = document.createElement("div");
+  div.innerHTML = html;
+  return serializeContract(div).filter(isTotalLine);
+}
+const totalsText = (blocks: DocBlock[]) => blocks.filter(isTotalLine).map(plainOf).join("|");
+/** Os valores do pedido de agora no lugar dos salvos (a linha do desconto entra ou sai junto). */
+function withTotals(doc: DocBlock[], fresh: DocBlock[]): DocBlock[] {
+  const at = doc.findIndex(isTotalLine);
+  if (at < 0 || !fresh.length) return doc;
+  const rest = doc.filter((b) => !isTotalLine(b));
+  rest.splice(at, 0, ...fresh);
+  return rest;
+}
+/** Quadros novos do contrato (ex.: especificações dos ambientes) que o texto salvo ainda não tem: entram depois do quadro anterior. */
+function withNewTables(doc: DocBlock[], fresh: Extract<DocBlock, { t: "table" }>[]): DocBlock[] {
+  const out = [...doc];
+  fresh.forEach((f, i) => {
+    if (out.some((b) => b.t === "table" && headOf(b) === headOf(f))) return;
+    const prev = i > 0 ? out.findIndex((b) => b.t === "table" && headOf(b) === headOf(fresh[i - 1])) : -1;
+    if (prev >= 0) out.splice(prev + 1, 0, f);
+  });
+  return out;
+}
+
 function tableName(t: Extract<DocBlock, { t: "table" }>) {
   const h = headOf(t).toUpperCase();
+  if (h.includes("ESPECIFICA")) return "Especificações dos ambientes";
   if (h.includes("PARCELA")) return "Parcelas e vencimentos";
   if (h.includes("CAIXARIA")) return "Acabamentos";
   if (h.includes("VALOR")) return "Quadro do pedido (ambientes e valores)";
@@ -95,6 +124,11 @@ function diffSaved(saved: NonNullable<SavedText>, preview: Preview) {
       const f = fresh.find((x) => headOf(x) === headOf(t));
       return f && JSON.stringify(f.rows) !== JSON.stringify(t.rows) ? [tableName(t)] : [];
     });
+  // quadro que passou a sair no contrato depois do texto salvo
+  const savedHeads = new Set(saved.doc.filter((b): b is Extract<DocBlock, { t: "table" }> => b.t === "table").map(headOf));
+  if (savedHeads.size) for (const f of fresh) if (!savedHeads.has(headOf(f)) && f.rows.length > 1) tables.push(tableName(f));
+  // total dos ambientes, desconto e total do pedido
+  if (saved.doc.some(isTotalLine) && totalsText(saved.doc) !== totalsText(totalLinesOf(preview.html))) tables.push("Valores do pedido (desconto e total)");
   // condição, forma e parcelamento escritos no quadro do pagamento
   const pay = payLinesOf(preview.html);
   if (saved.doc.some((b) => { const l = payLabelOf(b); return !!l && !!pay.get(l) && plainOf(pay.get(l)!) !== plainOf(b); })) tables.push("Condição e forma de pagamento");
@@ -136,7 +170,7 @@ function applyUpdate(saved: NonNullable<SavedText>, preview: Preview): DocBlock[
       doc.splice(pay >= 0 ? pay + 1 : doc.length, 0, { t: "h", runs: [{ text: "ADENDOS" }] }, para);
     }
   }
-  return doc.map((b) => {
+  return withNewTables(withTotals(doc, totalLinesOf(preview.html)), fresh).map((b) => {
     if (b.t === "table") return fresh.find((x) => headOf(x) === headOf(b)) ?? b;
     const payLabel = payLabelOf(b);
     if (payLabel && pay.get(payLabel)) return pay.get(payLabel)!;

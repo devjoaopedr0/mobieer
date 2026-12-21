@@ -97,3 +97,19 @@ Etapas 2, 4 e 6 concluídas em `development` (aguardando publicação):
 Validação: `npm run build --workspace backend` OK, `npm test --workspace backend` (860 testes) OK, `npm run typecheck --workspace frontend` OK, `npm run build --workspace frontend` OK.
 
 Ainda pendente (fora do código): publicar e mostrar à Jéssica, conferir previsibilidade (K) com caso real, respostas sobre os itens 6 e 8 do contrato e exportação dos áudios do WhatsApp com mídia.
+
+## 6. Pedidos de 15 a 21/12/2026 (conferência)
+
+| Pedido | Situação |
+|---|---|
+| Margem de erro (17/12) | Pronto na main: uma margem só por projeto |
+| Quantidade de orçamentos (16/12) | Pronto na main: Indicadores da empresa (criados, enviados, aceitos, recusados, em aberto) |
+| Transformar o site em app (17/12) | Instalação pelo navegador na main (etapa 6); app de loja ainda não |
+| Peças especiais com valor e descrição (17/12) | Já existe: ambiente marcado "Item especial" com custo e descrição; confirmar com ela se quer outra coisa (ex.: peça avulsa dentro do ambiente) |
+| Especificações dos ambientes no contrato (21/12) | Corrigido na development (`62398a2`) |
+| Desconto não atualiza o contrato (21/12) | Corrigido na development (`62398a2`): contrato salvo passa a acompanhar total e desconto |
+| Motivo do cliente não querer o orçamento (16/12) | Falta: recusa do orçamento não pede nem guarda o motivo |
+| Produção em andamento por ambiente (17/12) | Falta: a produção anda por projeto |
+| Métrica de cortes, fitamento etc. (17/12) | Parcial: produtividade conta etapas no total, não por tipo |
+| "Opção pra colocar todos" (15/12, imagem) | Não dá para saber pela exportação (imagem oculta) |
+| Ajuste do contrato só via Word (21/12) | Ver com ela no vídeo; o editor do sistema deve cobrir depois da correção acima |
