@@ -97,7 +97,7 @@ export function ProductivityPage() {
   );
 }
 
-type StepMetric = { key: string; label: string; pieces: number; units: number; people: { name: string; pieces: number; units: number }[] };
+type StepMetric = { key: string; label: string; pieces: number; units: number; measure: { unit: string; total: number; missing: number } | null; people: { name: string; pieces: number; units: number }[] };
 
 /** Peças por etapa da fábrica no mês (corte, fita de borda, furação…), com quem fez e o mês anterior. */
 function StepsCard({ month }: { month: string }) {
@@ -110,7 +110,7 @@ function StepsCard({ month }: { month: string }) {
     <Card>
       <CardHeader className="py-3">
         <CardTitle className="text-base">Produção por etapa no mês</CardTitle>
-        <p className="text-xs text-muted-foreground">Peças concluídas em cada etapa (leitura do setor ou etapa do roteiro marcada como feita). Peça com quantidade maior que 1 conta as unidades à parte.</p>
+        <p className="text-xs text-muted-foreground">Peças concluídas em cada etapa (leitura do setor ou etapa do roteiro marcada como feita). Peça com quantidade maior que 1 conta as unidades à parte. O corte soma os m² das peças; a fita soma os metros dos lados com fita, quando a peça veio do CSV do Promob.</p>
       </CardHeader>
       <CardContent className="overflow-x-auto p-0">
         {q.isLoading ? (
@@ -126,6 +126,7 @@ function StepsCard({ month }: { month: string }) {
                 <TableHead>Etapa</TableHead>
                 <TableHead className="text-right">Peças</TableHead>
                 <TableHead className="text-right">Unidades</TableHead>
+                <TableHead className="text-right">Medida</TableHead>
                 <TableHead className="text-right">Mês anterior</TableHead>
                 <TableHead>Quem fez</TableHead>
               </TableRow>
@@ -138,6 +139,10 @@ function StepsCard({ month }: { month: string }) {
                     <TableCell className="font-medium">{s.label}</TableCell>
                     <TableCell className="text-right">{s.pieces}</TableCell>
                     <TableCell className="text-right">{s.units}</TableCell>
+                    <TableCell className="whitespace-nowrap text-right">
+                      {!s.measure || s.measure.missing >= s.pieces ? "—" : `${s.measure.total.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} ${s.measure.unit}`}
+                      {!!s.measure?.missing && <span className="block text-xs text-muted-foreground">{s.measure.missing} sem medida</span>}
+                    </TableCell>
                     <TableCell className="text-right text-muted-foreground">{before}</TableCell>
                     <TableCell className="text-xs text-muted-foreground">{s.people.map((p) => `${p.name} (${p.pieces})`).join(" · ")}</TableCell>
                   </TableRow>

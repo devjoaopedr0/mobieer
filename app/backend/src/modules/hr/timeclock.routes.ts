@@ -244,6 +244,8 @@ router.post(
     const day = fortalezaDay(now);
     const location = acceptLocation(input);
     const result = await prisma.$transaction(async (tx) => {
+      // trava a ficha: dois toques ao mesmo tempo viram fila, e o segundo já enxerga a primeira batida
+      await tx.$queryRaw`SELECT "id" FROM "Employee" WHERE "id" = ${employee.id} FOR UPDATE`;
       const rows = await tx.timeEntry.findMany({
         where: selfDayWhere(employee.id, day),
         orderBy: { timestamp: "asc" },
