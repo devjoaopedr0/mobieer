@@ -68,6 +68,7 @@ import purchasesRoutes from "./modules/purchases/purchases.routes";
 import productionStepsRoutes from "./modules/production/steps.routes";
 import pieceRouteRoutes from "./modules/production/piece-route.routes";
 import productionFrontsRoutes from "./modules/production/fronts.routes";
+import productionRoomsRoutes from "./modules/production/rooms.routes";
 import filesRoutes from "./modules/files/files.routes";
 import aftersalesRoutes from "./modules/aftersales/aftersales.routes";
 import inspectionRoomsRoutes from "./modules/aftersales/inspection-rooms.routes";
@@ -230,6 +231,7 @@ export function createApp() {
   app.use("/api/production", productionStepsRoutes);
   app.use("/api/production", pieceRouteRoutes);
   app.use("/api/production", productionFrontsRoutes);
+  app.use("/api/production", productionRoomsRoutes);
   app.use("/api/production", productionFilesRoutes);
   app.use("/api/production", descriptiveRoutes);
   app.use("/api/production", productionReworkRoutes);
