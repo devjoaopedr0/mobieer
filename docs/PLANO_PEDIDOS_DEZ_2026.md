@@ -123,5 +123,5 @@ Ainda pendente (fora do código): publicar e mostrar à Jéssica, conferir previ
 | Contrato pelo Word (21/12) | Depois da correção das especificações e do desconto, ainda precisa do Word? Para quê? |
 | Itens 6 e 8 do contrato | O que corrigir (26/11) e quais observações não saíram, em qual contrato? |
 | App de loja (17/12) | O site instalado no celular basta, ou quer Play Store/App Store? |
-| Consultor ver só a própria carteira de contratos | Decisão do responsável pelo projeto |
-| Acesso da Camila | Qual perfil ela deve ter? |
+| Contratos por carteira | Respondido em 22/12 e feito na development: o consultor vê e baixa só os contratos das próprias vendas; ADM, Comercial e os outros setores veem todos |
+| Acesso da Camila | Resolvido (22/12) |
