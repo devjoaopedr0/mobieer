@@ -98,7 +98,7 @@ Validação: `npm run build --workspace backend` OK, `npm test --workspace backe
 
 Ainda pendente (fora do código): publicar e mostrar à Jéssica, conferir previsibilidade (K) com caso real, respostas sobre os itens 6 e 8 do contrato e exportação dos áudios do WhatsApp com mídia.
 
-## 6. Pedidos de 15 a 21/12/2026 (conferência)
+## 7. Pedidos de 15 a 21/12/2026 (conferência, atualizada em 22/12)
 
 | Pedido | Situação |
 |---|---|
@@ -106,10 +106,22 @@ Ainda pendente (fora do código): publicar e mostrar à Jéssica, conferir previ
 | Quantidade de orçamentos (16/12) | Pronto na main: Indicadores da empresa (criados, enviados, aceitos, recusados, em aberto) |
 | Transformar o site em app (17/12) | Instalação pelo navegador na main (etapa 6); app de loja ainda não |
 | Peças especiais com valor e descrição (17/12) | Já existe: ambiente marcado "Item especial" com custo e descrição; confirmar com ela se quer outra coisa (ex.: peça avulsa dentro do ambiente) |
-| Especificações dos ambientes no contrato (21/12) | Corrigido na development (`62398a2`) |
-| Desconto não atualiza o contrato (21/12) | Corrigido na development (`62398a2`): contrato salvo passa a acompanhar total e desconto |
-| Motivo do cliente não querer o orçamento (16/12) | Falta: recusa do orçamento não pede nem guarda o motivo |
-| Produção em andamento por ambiente (17/12) | Falta: a produção anda por projeto |
-| Métrica de cortes, fitamento etc. (17/12) | Parcial: produtividade conta etapas no total, não por tipo |
+| Especificações dos ambientes no contrato (21/12) | Pronto na main (`62398a2`) |
+| Desconto não atualiza o contrato (21/12) | Pronto na main (`62398a2`): contrato salvo passa a acompanhar total e desconto |
+| Motivo do cliente não querer o orçamento (16/12) | Pronto na main (`4ad20de`): "Cliente recusou" pede o motivo, e os Indicadores mostram os motivos do período |
+| Produção em andamento por ambiente (17/12) | Pronto na main (`40cdec9`): quadro "Produção por ambiente" no pedido da fábrica |
+| Métrica de cortes, fitamento etc. (17/12) | Pronto na main (`4ad20de`): Produtividade mostra peças, unidades e quem fez em cada etapa. Os m² cortados e os metros de fita entraram na development em 22/12 (metros só para peças vindas do CSV do Promob com os cantos) |
 | "Opção pra colocar todos" (15/12, imagem) | Não dá para saber pela exportação (imagem oculta) |
 | Ajuste do contrato só via Word (21/12) | Ver com ela no vídeo; o editor do sistema deve cobrir depois da correção acima |
+
+### O que falta (depende de resposta)
+
+| Assunto | Pergunta |
+|---|---|
+| "Opção pra colocar todos" (15/12) | Todos o quê, e em qual tela? A imagem não veio na exportação |
+| Peças especiais (17/12) | O ambiente "Item especial" resolve, ou é peça avulsa dentro de um ambiente? |
+| Contrato pelo Word (21/12) | Depois da correção das especificações e do desconto, ainda precisa do Word? Para quê? |
+| Itens 6 e 8 do contrato | O que corrigir (26/11) e quais observações não saíram, em qual contrato? |
+| App de loja (17/12) | O site instalado no celular basta, ou quer Play Store/App Store? |
+| Consultor ver só a própria carteira de contratos | Decisão do responsável pelo projeto |
+| Acesso da Camila | Qual perfil ela deve ter? |

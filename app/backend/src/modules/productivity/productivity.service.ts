@@ -7,7 +7,9 @@ import { buildMirror, computeHourBank, parseWorkWeeks } from "../hr/timeclock.se
 import { holidaysForYear } from "../hr/holidays.service";
 import type { MonthRange, RawUserMonth } from "./productivity.rules";
 import { PRODUCTION_SECTORS, SECTOR_LABEL, type ProductionSector } from "../production/shopfloor.service";
-import { stepKeyOf, stepMetrics, type StepDone } from "./step-metrics.rules";
+import { areaFromMeasures, edgeIndex, stepKeyOf, stepMetrics, type StepDone } from "./step-metrics.rules";
+import { measuresText } from "../production/labels.rules";
+import type { CsvPeca } from "../promob/promob.csv";
 
 const empty = (): RawUserMonth => ({ activities: [], timeLogs: [], stepsCompleted: 0, tasks: [], clock: null });
 
@@ -75,29 +77,54 @@ export async function loadMonth(organizationId: string, range: MonthRange, userI
 }
 
 /** Peças concluídas por etapa no mês: leitura do setor (chão de fábrica) e etapas do roteiro da peça. */
+const STEP_ITEM = { quantidade: true, descricao: true, referencia: true, ambiente: true, medidas: true, fita: true, sourceImportId: true } as const;
+type StepItem = { quantidade: number; descricao: string; referencia: string | null; ambiente: string | null; medidas: string | null; fita: string | null; sourceImportId: string | null };
+
+/** Metros de fita das importações do Promob de onde as peças vieram. */
+async function loadEdges(organizationId: string, items: StepItem[]) {
+  const ids = [...new Set(items.map((i) => i.sourceImportId).filter((x): x is string => !!x))];
+  const imports = ids.length ? await prisma.promobImport.findMany({ where: { id: { in: ids }, organizationId }, select: { id: true, parsedJson: true } }) : [];
+  return new Map(
+    imports.map((imp) => {
+      const pecas = (imp.parsedJson as { pecas?: CsvPeca[] } | null)?.pecas ?? [];
+      return [imp.id, edgeIndex(pecas.map((p) => ({ ...p, medidas: measuresText(p), fita: p.borda })))] as const;
+    })
+  );
+}
+
 export async function loadStepMetrics(organizationId: string, range: MonthRange) {
   const inMonth = { gte: range.start, lt: range.end };
   const [events, route] = await Promise.all([
     prisma.productionItemEvent.findMany({
       where: { action: "COMPLETE", sector: { not: null }, createdAt: inMonth, item: { organizationId } },
-      select: { itemId: true, sector: true, item: { select: { quantidade: true } }, createdBy: { select: { name: true } } },
+      select: { itemId: true, sector: true, item: { select: STEP_ITEM }, createdBy: { select: { name: true } } },
     }),
     prisma.pieceStepProgress.findMany({
       where: { status: "DONE", doneAt: inMonth, item: { organizationId } },
-      select: { itemId: true, item: { select: { quantidade: true } }, doneBy: { select: { name: true } }, routeStep: { select: { name: true, position: true } } },
+      select: { itemId: true, item: { select: STEP_ITEM }, doneBy: { select: { name: true } }, routeStep: { select: { name: true, position: true } } },
     }),
   ]);
   const sectorKeys = new Map(PRODUCTION_SECTORS.map((s) => [stepKeyOf(SECTOR_LABEL[s]), s]));
+  const edges = await loadEdges(
+    organizationId,
+    [...events.filter((e) => e.sector === "FITA_BORDA"), ...route.filter((p) => sectorKeys.get(stepKeyOf(p.routeStep.name)) === "FITA_BORDA")].map((x) => x.item)
+  );
+  const measureOf = (sector: ProductionSector, it: StepItem): number | null => {
+    const units = it.quantidade || 1;
+    if (sector === "CORTE") return areaFromMeasures(it.medidas, units);
+    if (sector === "FITA_BORDA" && it.sourceImportId) return edges.get(it.sourceImportId)?.(it, units) ?? null;
+    return null;
+  };
   const rows: StepDone[] = [
     ...events.map((e) => {
       const s = e.sector as ProductionSector;
-      return { key: s, label: SECTOR_LABEL[s] ?? s, order: PRODUCTION_SECTORS.indexOf(s), itemId: e.itemId, units: e.item.quantidade || 1, person: e.createdBy?.name ?? null };
+      return { key: s, label: SECTOR_LABEL[s] ?? s, order: PRODUCTION_SECTORS.indexOf(s), itemId: e.itemId, units: e.item.quantidade || 1, person: e.createdBy?.name ?? null, measure: measureOf(s, e.item) };
     }),
     ...route.map((p) => {
       // etapa do roteiro com o mesmo nome de um setor (ex.: "Corte") soma com ele
       const sector = sectorKeys.get(stepKeyOf(p.routeStep.name));
       return sector
-        ? { key: sector, label: SECTOR_LABEL[sector], order: PRODUCTION_SECTORS.indexOf(sector), itemId: p.itemId, units: p.item.quantidade || 1, person: p.doneBy?.name ?? null }
+        ? { key: sector, label: SECTOR_LABEL[sector], order: PRODUCTION_SECTORS.indexOf(sector), itemId: p.itemId, units: p.item.quantidade || 1, person: p.doneBy?.name ?? null, measure: measureOf(sector, p.item) }
         : { key: `ROTA:${stepKeyOf(p.routeStep.name)}`, label: p.routeStep.name, order: 100 + p.routeStep.position, itemId: p.itemId, units: p.item.quantidade || 1, person: p.doneBy?.name ?? null };
     }),
   ];
