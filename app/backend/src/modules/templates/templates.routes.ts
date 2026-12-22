@@ -22,6 +22,8 @@ import {
 import { BLOCK, drawOrderBlock, drawPaymentBlock, loadContractOrder, mergeOrders, quotesForProjects } from "./contract-order";
 import { CONTRACT_TITLE_SIZE, contractDocPdf, contractHtml, docBlocksSchema, docHasBlanks } from "./contract-doc";
 import { assertContractAccess } from "./contract-access";
+import { assertContractTextVisible, assertDocumentVisible, assertPreviewVisible, visibleDocuments } from "./contract-visibility";
+import { onlyOwnContracts } from "./contract-visibility.rules";
 import { contractState, directCancelBlock } from "./contract-state.rules";
 import { discardContractText, loadContractText, saveContractText } from "./contract-text";
 import { ORDER_TYPES, contractOptionsSchema, suggestedDays } from "./contract-options";
@@ -96,6 +98,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const t = textTarget.parse({ clientId: req.query.clientId, projectId: req.query.projectId || null });
     await ensureTextTarget(req.user!.organizationId, t.clientId, t.projectId);
+    await assertContractTextVisible(req.user!, t);
     return ok(res, await loadContractText(t.clientId, t.projectId));
   })
 );
@@ -134,12 +137,15 @@ router.get(
   requirePermission("documents.read"),
   asyncHandler(async (req, res) => {
     const orgId = req.user!.organizationId;
+    // consultor: só os contratos e as vendas da própria carteira
+    const ownOnly = onlyOwnContracts(req.user!.permissions);
     const all = await prisma.projectDocument.findMany({
       where: { organizationId: orgId, type: "CONTRATO", supersededBy: { none: {} } },
       orderBy: { createdAt: "desc" },
-      take: 300,
+      // o corte é antes do filtro da carteira: para o consultor, busca mais para não sumir contrato antigo dele
+      take: ownOnly ? 5000 : 300,
       select: {
-        id: true, number: true, title: true, version: true, createdAt: true, signatureStatus: true, visibleToClient: true, templateId: true,
+        id: true, type: true, number: true, title: true, version: true, createdAt: true, signatureStatus: true, visibleToClient: true, templateId: true,
         client: { select: { id: true, name: true } },
         project: { select: { id: true, code: true, name: true } },
         _count: { select: { signatures: true } },
@@ -147,12 +153,13 @@ router.get(
     });
     // gerado mais de uma vez antes de haver versões: fica o mais recente de cada cliente/projeto/número
     const seen = new Set<string>();
-    const docs = all.filter((d) => {
+    const latest = all.filter((d) => {
       const k = `${d.client.id}:${d.project?.id ?? "-"}:${d.number ?? d.id}`;
       if (seen.has(k)) return false;
       seen.add(k);
       return true;
     });
+    const docs = await visibleDocuments(req.user!, latest);
     // o orçamento de cada contrato fica no registro da geração
     const logs = await prisma.auditLog.findMany({
       where: { action: "CONTRACT_GENERATED", entityId: { in: docs.map((d) => d.id) } },
@@ -163,7 +170,7 @@ router.get(
     const [quotes, approved, cancelLogs] = await Promise.all([
       prisma.commercialQuote.findMany({ where: { id: { in: quoteIds }, organizationId: orgId }, select: { id: true, number: true, version: true, status: true } }),
       prisma.commercialQuote.findMany({
-        where: { organizationId: orgId, status: "APPROVED" },
+        where: { organizationId: orgId, status: "APPROVED", ...(ownOnly ? { sellerId: req.user!.id } : {}) },
         orderBy: { approvedAt: "desc" },
         take: 200,
         select: { id: true, number: true, version: true, total: true, approvedAt: true, client: { select: { id: true, name: true } }, project: { select: { id: true, code: true, name: true } } },
@@ -216,6 +223,7 @@ router.post(
       select: { id: true, number: true, _count: { select: { signatures: true } } },
     });
     if (!doc) throw new NotFoundError("Contrato não encontrado");
+    await assertDocumentVisible(req.user!, { id: doc.id, type: "CONTRATO" });
     const [made, gone] = await Promise.all([
       prisma.auditLog.findFirst({ where: { action: "CONTRACT_GENERATED", entityId: doc.id }, select: { details: true } }),
       prisma.auditLog.findFirst({ where: { action: "CONTRACT_CANCELLED", entityId: doc.id }, select: { id: true } }),
@@ -518,6 +526,13 @@ async function orderFor(input: z.infer<typeof contractInput>, organizationId: st
   return last ? loadContractOrder(organizationId, last.id) : null;
 }
 
+/** Todos os orçamentos que entram na prévia (o pedido junto de vários projetos só guarda o primeiro). */
+async function previewQuoteIds(input: z.infer<typeof contractInput>, organizationId: string, firstId: string) {
+  if (input.quoteId || !input.projectIds?.length) return [firstId];
+  const { quoteIds } = await quotesForProjects(organizationId, input.clientId, input.projectIds);
+  return [...new Set([firstId, ...quoteIds])];
+}
+
 /** Título do contrato: "Contrato Nº 1520", com o nome do cliente pequeno embaixo. */
 const contractHeading = (number: string) => `Contrato Nº ${number}`;
 
@@ -538,6 +553,7 @@ router.post(
     const t = await loadContractTemplate(req.params.id, req.user!.organizationId);
     const input = contractInput.parse(req.body);
     const order = await orderFor(input, req.user!.organizationId);
+    await assertPreviewVisible(req.user!, input.clientId, order ? await previewQuoteIds(input, req.user!.organizationId, order.quoteId) : []);
     const ctx = await buildContractContext(req.user!.organizationId, input, order);
     const base = t.type === "CONTRATO" ? await peekContractNumber(req.user!.organizationId, ctx.meta.clientId, ctx.meta.projectId) : "";
     // já existe contrato deste número: este sai como revisão (377-1) e com o aviso no início

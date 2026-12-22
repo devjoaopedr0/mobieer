@@ -12,6 +12,7 @@ import { storage, buildStorageKey } from "../../lib/storage";
 import { SignatureError, createSignatureRequest, getSignatureStatus, signatureEnabled } from "../../lib/signature-provider";
 import { pipeToResponse } from "../../utils/stream";
 import { generateProjectDocumentSignedCopy } from "../../lib/signed-copy";
+import { assertDocumentVisible, visibleDocuments } from "../templates/contract-visibility";
 
 const router = Router();
 router.use(authenticate);
@@ -53,9 +54,11 @@ async function ensureProject(id: string, organizationId: string) {
   return project;
 }
 
-async function ensureDocument(id: string, organizationId: string) {
-  const doc = await prisma.projectDocument.findFirst({ where: { id, organizationId } });
+/** Documento da organização; contrato, só se estiver na carteira de quem só vê os próprios. */
+async function ensureDocument(id: string, user: { id: string; organizationId: string; permissions: string[] }) {
+  const doc = await prisma.projectDocument.findFirst({ where: { id, organizationId: user.organizationId } });
   if (!doc) throw new NotFoundError("Documento não encontrado");
+  await assertDocumentVisible(user, doc);
   return doc;
 }
 
@@ -148,7 +151,7 @@ router.get(
       },
       orderBy: [{ createdAt: "desc" }],
     });
-    return ok(res, docs.map(serialize));
+    return ok(res, (await visibleDocuments(req.user!, docs)).map(serialize));
   })
 );
 
@@ -157,7 +160,7 @@ router.get(
   "/:id/signatures",
   requirePermission("documents.read"),
   asyncHandler(async (req, res) => {
-    const doc = await ensureDocument(req.params.id, req.user!.organizationId);
+    const doc = await ensureDocument(req.params.id, req.user!);
     const sigs = await prisma.documentSignature.findMany({ where: { documentId: doc.id }, orderBy: { signedAt: "asc" } });
     return ok(res, sigs);
   })
@@ -168,7 +171,7 @@ router.post(
   "/:id/signatures",
   requirePermission("documents.manage"),
   asyncHandler(async (req, res) => {
-    const doc = await ensureDocument(req.params.id, req.user!.organizationId);
+    const doc = await ensureDocument(req.params.id, req.user!);
     if (!doc.requiresSignature) throw new BadRequestError("Este documento não exige assinatura");
     const input = z
       .object({
@@ -214,7 +217,7 @@ router.post(
   "/:id/request-signature",
   requirePermission("documents.manage"),
   asyncHandler(async (req, res) => {
-    const doc = await ensureDocument(req.params.id, req.user!.organizationId);
+    const doc = await ensureDocument(req.params.id, req.user!);
     if (!signatureEnabled()) throw new BadRequestError("Provedor de assinatura não configurado (defina SIGNATURE_API_TOKEN)");
 
     const roles = doc.signerRoles.length ? doc.signerRoles : ["MOBIEER", "CLIENTE"];
@@ -276,7 +279,7 @@ router.get(
   "/:id/signature-status",
   requirePermission("documents.read"),
   asyncHandler(async (req, res) => {
-    const doc = await ensureDocument(req.params.id, req.user!.organizationId);
+    const doc = await ensureDocument(req.params.id, req.user!);
     if (!doc.signatureProviderRef) return ok(res, { signatureProviderStatus: null, signatureStatus: doc.signatureStatus });
     try {
       const s = await getSignatureStatus(doc.signatureProviderRef);
@@ -309,7 +312,7 @@ router.post(
 
     let version = 1;
     if (input.replacesId) {
-      const previous = await ensureDocument(input.replacesId, req.user!.organizationId);
+      const previous = await ensureDocument(input.replacesId, req.user!);
       version = previous.version + 1;
     }
 
@@ -357,7 +360,7 @@ router.patch(
   "/:id",
   requirePermission("documents.manage"),
   asyncHandler(async (req, res) => {
-    await ensureDocument(req.params.id, req.user!.organizationId);
+    await ensureDocument(req.params.id, req.user!);
     const input = updateSchema.parse(req.body);
     const doc = await prisma.projectDocument.update({
       where: { id: req.params.id },
@@ -382,7 +385,7 @@ router.get(
   "/:id/download",
   requirePermission("documents.read"),
   asyncHandler(async (req, res) => {
-    const doc = await ensureDocument(req.params.id, req.user!.organizationId);
+    const doc = await ensureDocument(req.params.id, req.user!);
     // ?signed=1 baixa a cópia assinada (carimbo + página de assinaturas)
     const wantsSigned = req.query.signed === "1" && Boolean(doc.signedStorageKey);
     const key = wantsSigned ? doc.signedStorageKey! : doc.storageKey;
@@ -401,7 +404,7 @@ router.delete(
   "/:id",
   requirePermission("documents.manage"),
   asyncHandler(async (req, res) => {
-    const doc = await ensureDocument(req.params.id, req.user!.organizationId);
+    const doc = await ensureDocument(req.params.id, req.user!);
     await storage.remove(doc.storageKey).catch(() => undefined);
     if (doc.signedStorageKey) await storage.remove(doc.signedStorageKey).catch(() => undefined);
     await prisma.projectDocument.delete({ where: { id: doc.id } });

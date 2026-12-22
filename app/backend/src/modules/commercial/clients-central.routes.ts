@@ -19,6 +19,7 @@ import type { Prisma } from "@prisma/client";
 import { authenticate } from "../../middlewares/auth";
 import { requireAnyPermission, requirePermission } from "../../middlewares/rbac";
 import { prisma } from "../../prisma";
+import { visibleDocuments } from "../templates/contract-visibility";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../../utils/ApiError";
 import { create as createAgendaEvent } from "../agenda/agenda.service";
@@ -111,7 +112,7 @@ router.get(
       // contrato: a versão atual de cada um
       prisma.projectDocument.findMany({
         where: { organizationId, clientId, type: "CONTRATO", supersededBy: { none: {} } },
-        select: { id: true, number: true, title: true, version: true, signatureStatus: true, createdAt: true, project: { select: { id: true, code: true } } },
+        select: { id: true, type: true, number: true, title: true, version: true, signatureStatus: true, createdAt: true, project: { select: { id: true, code: true } } },
         orderBy: { createdAt: "desc" },
       }),
       prisma.assistanceTicket.findMany({
@@ -149,7 +150,7 @@ router.get(
       leads,
       opportunities: opportunities.map((o) => ({ ...o, estimatedValue: num(o.estimatedValue) })),
       quotes: quotes.map((q) => ({ ...q, total: num(q.total) })),
-      contracts,
+      contracts: await visibleDocuments(req.user!, contracts),
       assistances,
     });
   })
