@@ -15,6 +15,7 @@ import { asyncHandler } from "../../utils/asyncHandler";
 import { NotFoundError } from "../../utils/ApiError";
 import { ok } from "../../utils/response";
 import { RESPONSE_LABEL, assertValidResponse } from "./response.service";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 router.use(authenticate);
@@ -94,7 +95,7 @@ router.post(
     const quando = input.proposedStart
       ? ` · sugere ${input.proposedStart.toLocaleString("pt-BR", { timeZone: "America/Fortaleza", dateStyle: "short", timeStyle: "short" })}`
       : "";
-    await notifyUser(event.responsibleId, `${req.user!.name}: ${RESPONSE_LABEL[input.response].toLowerCase()}`, `${event.title}${quando}${input.note ? ` · ${input.note}` : ""}`);
+    await notifyUser(event.responsibleId, `${req.user!.name}: ${RESPONSE_LABEL[input.response].toLowerCase()}`, `${event.title}${quando}${input.note ? ` · ${input.note}` : ""}`, LINK.agendaEvent(event.id));
 
     return ok(res, { eventId: event.id, response: input.response }, `Resposta enviada: ${RESPONSE_LABEL[input.response].toLowerCase()}`);
   })

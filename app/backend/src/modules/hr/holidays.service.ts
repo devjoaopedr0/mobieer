@@ -10,6 +10,7 @@
  * mesmo dia em CompanyHoliday.
  */
 import { prisma } from "../../prisma";
+import { LINK } from "../notifications/links.rules";
 
 export type HolidayScope = "NACIONAL" | "ESTADUAL" | "MUNICIPAL" | "EMPRESA";
 
@@ -173,7 +174,7 @@ export async function runHolidayNotices(daysAhead = 7, now = new Date()) {
       const message = `${h.name} — ${label} ${quando} (${date.toLocaleDateString("pt-BR", { timeZone: "UTC" })}).${h.optional ? " Confirme o expediente com a gestão." : ""}`;
 
       await prisma.notification.createMany({
-        data: users.map((u) => ({ type: "INFO" as const, title: "Aviso de feriado", message, userId: u.id })),
+        data: users.map((u) => ({ type: "INFO" as const, title: "Aviso de feriado", message, userId: u.id, link: LINK.hr("feriados") })),
       });
       await prisma.holidayNoticeLog.create({
         data: { organizationId: org.id, date, name: h.name, notifiedCount: users.length },

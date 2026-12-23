@@ -45,6 +45,7 @@ import { ensureTimeline } from "../timeline/timeline.routes";
 import { STAGE_LABEL as TIMELINE_LABEL } from "../timeline/timeline.service";
 import { clientTimeline } from "../timeline/timeline.portal";
 import { coverageState, type CoverageItem } from "../aftersales/aftersales.rules";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 
@@ -725,6 +726,7 @@ router.post(
         data: {
           type: "INFO",
           title: "Ficha de eletrodomésticos enviada",
+          link: LINK.project(project.id, "ficha"),
           message: `${project.code} — ${project.name}: o cliente enviou a ficha de eletrodomésticos.`,
           userId: project.managerId,
         },
@@ -783,6 +785,7 @@ router.post(
         data: {
           type: "INFO",
           title: "Medição solicitada pelo cliente",
+          link: LINK.measurements,
           message: `${project.code} — ${project.name}: o cliente solicitou a medição. Datas sugeridas: ${input.preferredDates.join(", ")}.`,
           userId: project.managerId,
         },
@@ -936,6 +939,7 @@ router.post(
         data: {
           type: "INFO",
           title: "Projeto técnico aprovado",
+          link: LINK.project(project.id, "aprovacao"),
           message: `${project.code} — ${project.name}: o cliente aprovou o projeto técnico. Liberado para produção.`,
           userId: project.managerId,
         },
@@ -967,6 +971,7 @@ router.post(
         data: {
           type: "INFO",
           title: "Projeto técnico — ajustes solicitados",
+          link: LINK.project(project.id, "aprovacao"),
           message: `${project.code} — ${project.name}: o cliente pediu ajustes no projeto técnico.`,
           userId: project.managerId,
         },

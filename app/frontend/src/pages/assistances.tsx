@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { AlertTriangle, CalendarCheck, CalendarClock, CheckCircle2, CircleUserRound, Clock, Hammer, Headphones, Hourglass, MapPin, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
+import { useUrlParams } from "@/hooks/use-url-params";
 import { PageHeader } from "@/components/page-header";
 import { AssistanceScheduleDialog } from "@/components/assistance-schedule";
 import { AssistanceItemsPanel } from "@/components/assistance-items";
@@ -83,6 +84,7 @@ export function AssistancesPage() {
   const [assignee, setAssignee] = useState("");
   const [showClosed, setShowClosed] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
+  useUrlParams((p) => { const id = p.get("abrir"); if (id) setDetailId(id); });
   const [scheduling, setScheduling] = useState<{ id: string; number: string; title: string; clientName: string } | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [creating, setCreating] = useState<NewTicket | null>(null);

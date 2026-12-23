@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useUrlParams } from "@/hooks/use-url-params";
 import { apiDelete, apiDownload, apiGet, apiPatch, apiPost } from "@/services/api";
 import { errorMessage } from "@/lib/errors";
 import { cn, formatCurrency, formatDate, localIsoDate } from "@/lib/utils";
@@ -85,6 +86,15 @@ export function PurchasesPage() {
   const [tab, setTab] = useState(params.get("aba") ?? "solicitacoes");
   const [openRequest, setOpenRequest] = useState<string | null>(null);
   const [openOrder, setOpenOrder] = useState<string | null>(null);
+  // aviso do sino: abre a solicitação ou o pedido citado
+  useUrlParams((p) => {
+    const request = p.get("solicitacao");
+    const order = p.get("pedido");
+    if (!request && !order) return;
+    setTab(order ? "pedidos" : "solicitacoes");
+    setOpenRequest(order ? null : request);
+    setOpenOrder(order);
+  });
   const [newRequest, setNewRequest] = useState<DraftItem[] | null>(null);
   const [newOrder, setNewOrder] = useState(false);
 
@@ -126,6 +136,8 @@ export function PurchasesPage() {
           setTab(v);
           setParams((p) => {
             p.set("aba", v);
+            p.delete("solicitacao");
+            p.delete("pedido");
             return p;
           }, { replace: true });
         }}

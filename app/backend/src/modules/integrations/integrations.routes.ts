@@ -15,6 +15,7 @@ import {
   generateIntegrationToken,
   type IntegrationScope,
 } from "./integration-token";
+import { LINK } from "../notifications/links.rules";
 
 /** /api/integrations */
 const router = Router();
@@ -183,7 +184,8 @@ router.post(
     await notifyUser(
       project.managerId,
       "Orçamento do Promob recebido",
-      `${project.code} — ${project.name}: ${row.fileName} chegou pelo sincronizador (${row.status === "PARSED" ? `${row.itemCount} itens` : "arquivo guardado"}).`
+      `${project.code} — ${project.name}: ${row.fileName} chegou pelo sincronizador (${row.status === "PARSED" ? `${row.itemCount} itens` : "arquivo guardado"}).`,
+      LINK.project(project.id, "promob")
     );
     return ok(
       res,

@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CalendarClock, Clock, Download, FileText, Loader2, Paperclip, Plus, Trash2, Upload, UserCog, UserPlus } from "lucide-react";
 import { toast } from "sonner";
+import { useUrlParams } from "@/hooks/use-url-params";
 import { PageHeader } from "@/components/page-header";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HolidaysTab } from "@/components/hr-holidays";
@@ -102,6 +103,7 @@ export function HrPage() {
   });
 
   const [tab, setTab] = useState("employees");
+  useUrlParams((p) => { const aba = p.get("aba"); if (aba) setTab(aba); });
   const [dialog, setDialog] = useState<"employee" | "period" | "request" | "manualPunch" | "adjust" | "docUpload" | null>(null);
   const [periodEmployeeId, setPeriodEmployeeId] = useState<string>("");
   // gestão do colaborador (editar dados, afastar, desligar/reativar)

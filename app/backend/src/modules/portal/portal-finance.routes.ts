@@ -18,6 +18,7 @@ import { NotFoundError, ValidationError } from "../../utils/ApiError";
 import { ok } from "../../utils/response";
 import { rateLimit } from "../../utils/rate-limit";
 import { DEFAULT_ALERT_DAYS, financeSituation, remainingBalance } from "../finance/documents.service";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 router.use(authenticateClient);
@@ -135,6 +136,7 @@ router.post(
         organizationId: doc.organizationId,
         permission: "finance.documents.pay",
         title: "Comprovante enviado pelo cliente",
+        link: LINK.financeDoc(doc.id),
         message: `${doc.client?.name ?? "Cliente"} · ${doc.category} — conferir e registrar o pagamento`,
       });
       return ok(res, a, "Comprovante enviado. O financeiro vai conferir e liberar o recibo.");

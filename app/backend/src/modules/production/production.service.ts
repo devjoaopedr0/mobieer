@@ -1,5 +1,6 @@
 import { InvalidStateError } from "../../utils/ApiError";
 import { prisma } from "../../prisma";
+import { LINK } from "../notifications/links.rules";
 
 const DAY = 86400000;
 
@@ -193,6 +194,7 @@ export async function runProductionDeliveryAlerts() {
       data: {
         type: "INFO",
         title: "Previsão de entrega",
+        link: LINK.project(o.projectId, "producao"),
         message: overdue
           ? `${o.project.code} — ${o.project.name}: a previsão de entrega (${o.estimatedDeliveryAt!.toLocaleDateString("pt-BR")}) passou e o pedido está em "${STAGE_LABEL[o.stage as ProductionStage]}".`
           : `${o.project.code} — ${o.project.name}: entrega prevista para ${o.estimatedDeliveryAt!.toLocaleDateString("pt-BR")} — etapa atual "${STAGE_LABEL[o.stage as ProductionStage]}".`,
@@ -235,6 +237,7 @@ export async function runFutureSaleReminders(now = new Date()) {
       organizationId: p.organizationId,
       permission: "organization.manage",
       title: days === 0 ? `Venda futura ${p.code}: previsão é hoje` : `Venda futura ${p.code}: faltam ${days} dias`,
+      link: LINK.project(p.id, "medicao"),
       message: `${p.client.name} — ${p.name}. Agende a nova medição e, depois dela, libere a venda para produção.`,
     });
     sent++;

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell } from "lucide-react";
+import { Bell, ChevronRight } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { apiGet, apiPatch } from "@/services/api";
 import { formatDate } from "@/lib/utils";
@@ -84,7 +84,7 @@ export function NotificationsMenu() {
         ) : (
           <div className="max-h-80 overflow-y-auto">
             {notifications.map((n) => (
-              <DropdownMenuItem key={n.id} className={`flex items-start gap-2.5 px-3 py-2.5 ${n.link ? "cursor-pointer" : "cursor-default"}`} onClick={() => { markOne.mutate(n.id); if (n.link) navigate(n.link); }}>
+              <DropdownMenuItem key={n.id} className={`flex items-start gap-2.5 px-3 py-2.5 ${n.link ? "cursor-pointer" : "cursor-default"}`} onClick={() => { if (!n.read) markOne.mutate(n.id); if (n.link) navigate(n.link); }}>
                 <span className={`mt-0.5 flex h-2 w-2 shrink-0 rounded-full ${TYPE_STYLE[n.type] ?? "bg-muted"} ${n.read ? "opacity-30" : ""}`} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
@@ -96,6 +96,7 @@ export function NotificationsMenu() {
                   {n.message && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{n.message}</p>}
                   <p className="mt-1 text-[10px] text-muted-foreground/70">{formatDate(n.createdAt, true)}</p>
                 </div>
+                {n.link && <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden />}
               </DropdownMenuItem>
             ))}
           </div>

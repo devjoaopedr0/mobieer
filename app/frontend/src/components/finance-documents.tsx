@@ -4,6 +4,7 @@ import {
   AlertTriangle, CalendarClock, CheckCircle2, FileText, Loader2, Paperclip, Plus, Receipt, RotateCcw, ScanBarcode, Trash2, Undo2, Wallet, X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useUrlParams } from "@/hooks/use-url-params";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -109,6 +110,7 @@ export function FinanceDocuments() {
   const [filtros, setFiltros] = useState({ situation: "", docType: "", supplierId: "", q: "" });
   const [grouping, setGrouping] = useState<"day" | "week" | "month">("week");
   const [aberto, setAberto] = useState<string | null>(null);
+  useUrlParams((p) => { const id = p.get("documento"); if (id) setAberto(id); });
   const [form, setForm] = useState(false);
 
   const params = useMemo(() => Object.fromEntries(Object.entries(filtros).filter(([, v]) => v)), [filtros]);

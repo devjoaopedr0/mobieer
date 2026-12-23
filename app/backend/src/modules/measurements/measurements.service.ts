@@ -1,6 +1,7 @@
 import { confirmationState } from "./measurements.rules";
 import { prisma } from "../../prisma";
 import { PayloadTooLargeError, UnsupportedFileTypeError, ValidationError } from "../../utils/ApiError";
+import { LINK } from "../notifications/links.rules";
 
 const DAY = 86400000;
 
@@ -135,7 +136,7 @@ export async function runMeasurementDeadlineAlerts() {
         select: { id: true },
       });
       if (recent) continue;
-      await prisma.notification.create({ data: { type: "INFO", title: "Prazo do projeto técnico", message, userId } });
+      await prisma.notification.create({ data: { type: "INFO", title: "Prazo do projeto técnico", message, userId, link: LINK.project(v.project.id, "projeto") } });
       created++;
     }
   }

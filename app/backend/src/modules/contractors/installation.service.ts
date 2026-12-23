@@ -15,6 +15,7 @@ import {
   ownTargetMinutes,
   type BonusTier,
 } from "./productivity.service";
+import { LINK } from "../notifications/links.rules";
 
 export const DEFAULT_TIERS: BonusTier[] = [
   { minGainPct: 10, amount: 30 },
@@ -164,6 +165,7 @@ export async function finishTask(taskId: string, scope: Prisma.InstallationTaskW
     organizationId: t.organizationId,
     permission: "hr.employees.manage",
     title: "Cômodo montado — validar",
+    link: LINK.contractors("comodos"),
     message: `${t.contractor.name} concluiu ${t.roomLabel || ROOM_LABEL[t.roomType]} em ${t.project.code} (${hours}h). Valide a montagem para liberar o bônus.`,
   });
   return loadTask({ id: t.id });
@@ -230,7 +232,8 @@ export async function reviewTask(opts: {
     opts.decision === "APPROVED" ? "Cômodo aprovado" : "Cômodo precisa de ajuste",
     opts.decision === "APPROVED"
       ? `${room} (${t.project.code}) aprovado.` // bônus fica só com a gestão, por enquanto
-      : `${room} (${t.project.code}) não foi aprovado.${opts.notes ? ` Observação: ${opts.notes}` : ""}`
+      : `${room} (${t.project.code}) não foi aprovado.${opts.notes ? ` Observação: ${opts.notes}` : ""}`,
+    LINK.contractorArea
   );
 
   return { task: await loadTask({ id: t.id }), bonus };

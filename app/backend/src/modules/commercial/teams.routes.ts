@@ -12,6 +12,7 @@ import { BadRequestError, NotFoundError } from "../../utils/ApiError";
 import { ok } from "../../utils/response";
 import { notifyUser } from "../../lib/notify";
 import { CLIENT_FIELD_LABEL, loadRequiredClientFields, REQUIRED_FIELDS_SETTING } from "./client-fields";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 router.use(authenticate);
@@ -110,7 +111,7 @@ router.post(
       data: { userId: req.user!.id, action: "PORTFOLIO_TRANSFERRED", entity: "User", entityId: to.id, details: { ...result, clients: clients.map((c) => ({ id: c.id, from: c.sellerId })) } },
     });
     if (to.id !== req.user!.id) {
-      await notifyUser(to.id, "Clientes transferidos para você", `${req.user!.name} passou ${result.clients} cliente(s) para a sua carteira${result.opportunities ? `, com ${result.opportunities} oportunidade(s) em aberto` : ""}.`);
+      await notifyUser(to.id, "Clientes transferidos para você", `${req.user!.name} passou ${result.clients} cliente(s) para a sua carteira${result.opportunities ? `, com ${result.opportunities} oportunidade(s) em aberto` : ""}.`, LINK.commercial("carteira"));
     }
     return ok(res, result, `${result.clients} cliente(s) transferido(s) para ${to.name}${result.opportunities ? ` · ${result.opportunities} oportunidade(s)` : ""}${result.quotes ? ` · ${result.quotes} orçamento(s)` : ""}`);
   })

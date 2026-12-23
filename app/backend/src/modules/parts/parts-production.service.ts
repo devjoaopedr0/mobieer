@@ -13,6 +13,7 @@ import { notifyUser } from "../../lib/notify";
 import { ensureCodes } from "../production/labels.service";
 import { getOrCreateOrder } from "../production/production.service";
 import { partItemMeasures } from "./parts-production.rules";
+import { LINK } from "../notifications/links.rules";
 
 export type SentToProduction = { created: number; reason: string | null };
 
@@ -73,5 +74,5 @@ export async function syncPartRequestFromItem(itemId: string, userId: string | n
     prisma.partRequestHistory.create({ data: { partRequestId: r.id, userId, fromStatus: PartRequestStatus.EM_PRODUCAO, toStatus: PartRequestStatus.PRONTA, note: "Todas as peças tiveram baixa na fábrica" } }),
   ]);
   const to = r.contractor?.userId ?? r.createdById;
-  if (to && to !== userId) await notifyUser(to, `Solicitação ${r.number}: Pronta`, r.title).catch(() => undefined);
+  if (to && to !== userId) await notifyUser(to, `Solicitação ${r.number}: Pronta`, r.title, LINK.partRequest(r.id)).catch(() => undefined);
 }

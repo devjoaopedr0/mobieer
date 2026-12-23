@@ -11,6 +11,7 @@ import { notifyUsersWithPermission } from "../../lib/notify";
 import { renderResetEmail, sendMail } from "../../lib/mailer";
 import { MFA_RECOMMENDED_ROLES } from "../../lib/totp.rules";
 import type { EnterpriseRegistrationInput } from "./auth.schema";
+import { LINK } from "../notifications/links.rules";
 
 function signToken(userId: string) {
   return jwt.sign({ sub: userId }, env.jwtSecret, { expiresIn: env.jwtExpiresIn as jwt.SignOptions["expiresIn"] });
@@ -110,6 +111,7 @@ export async function login(email: string, password: string, ip?: string) {
         organizationId: user.organizationId,
         permission: "users.manage",
         title: "Usuário bloqueado",
+        link: LINK.users,
         message: `${user.name} errou a senha ${attempts} vezes e foi bloqueado. Desbloqueie em Usuários se for ele mesmo.`,
       });
       throw new ApiError(423, "Senha errada muitas vezes: usuário bloqueado. Peça ao administrador para desbloquear.", undefined, "ACCOUNT_LOCKED");

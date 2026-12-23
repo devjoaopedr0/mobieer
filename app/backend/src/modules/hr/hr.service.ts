@@ -1,5 +1,6 @@
 import { whereHasPermission } from "../../lib/user-roles";
 import { prisma } from "../../prisma";
+import { LINK } from "../notifications/links.rules";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -125,7 +126,7 @@ export async function runVacationAlerts() {
         select: { id: true },
       });
       if (recent) continue;
-      await prisma.notification.create({ data: { type: "INFO", title, message, userId: r.id } });
+      await prisma.notification.create({ data: { type: "INFO", title, message, userId: r.id, link: LINK.hr("alerts") } });
     }
   }
 }

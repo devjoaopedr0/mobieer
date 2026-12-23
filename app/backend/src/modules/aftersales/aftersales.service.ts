@@ -27,6 +27,7 @@ import {
   warrantyAlertsDue,
   type CoverageItem,
 } from "./aftersales.rules";
+import { LINK } from "../notifications/links.rules";
 
 export const MAINTENANCE_MONTHS_SETTING = "aftersales.maintenanceMonths";
 
@@ -293,6 +294,7 @@ export async function runWarrantyAlerts(now = new Date()) {
         organizationId: w.organizationId,
         permission: "warranty.manage",
         title: "Garantia perto do fim",
+        link: LINK.project(w.projectId, "posvenda"),
         message: `${w.project.code} — ${w.project.name}: a garantia de ${x.c.label.toLowerCase()} termina em ${quando} (${x.days} dia(s)).`,
       });
       void sendAutomation("WARRANTY_EXPIRING", {
@@ -322,6 +324,7 @@ export async function runMaintenanceReminders(now = new Date()) {
       organizationId: m.organizationId,
       permission: "warranty.manage",
       title: "Manutenção preventiva",
+      link: LINK.project(m.projectId, "posvenda"),
       message: `${m.project.code} — ${m.project.name}: ${m.label.toLowerCase()} prevista para ${quando}. Agende com o cliente.`,
     });
     void sendAutomation("MAINTENANCE_REMINDER", {

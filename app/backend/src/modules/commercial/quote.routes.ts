@@ -26,6 +26,7 @@ import { csvFileName, toCsv } from "../../utils/csv";
 import { MAX_PARTS, PART_METHODS, PaymentPartsError, partsText, planRepayment, resolveParts, validateParts } from "./payment-parts.rules";
 import { closedMonthFor, settledQuote } from "./commission-tiers.service";
 import { PRICING_SETTING, calcToData, loadPricing, nextQuoteNumber, quoteInclude, quotePdf, serializeQuote } from "./quote.service";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 router.use(authenticate);
@@ -181,6 +182,7 @@ async function askApproval(req: Request, quoteId: string, number: string, score:
     organizationId: req.user!.organizationId,
     permission: "commercial.quotes.approve",
     title: `Orçamento ${number} aguarda liberação`,
+    link: LINK.quote(quoteId),
     message: `${req.user!.name} fechou com pontuação ${score?.toFixed(2).replace(".", ",")} (mínimo ${minScore.toFixed(2).replace(".", ",")}).`,
     excludeUserId: req.user!.id,
   });
@@ -671,7 +673,8 @@ router.post(
       await notifyUser(
         cur.sellerId,
         decision === "APPROVE" ? `Orçamento ${cur.number} liberado` : `Orçamento ${cur.number} não liberado`,
-        decision === "APPROVE" ? `${req.user!.name} liberou a pontuação.${note ? ` ${note}` : ""}` : `${req.user!.name}: ${note}`
+        decision === "APPROVE" ? `${req.user!.name} liberou a pontuação.${note ? ` ${note}` : ""}` : `${req.user!.name}: ${note}`,
+        LINK.quote(cur.id)
       );
     }
     return ok(res, serializeQuote(updated), decision === "APPROVE" ? "Orçamento liberado" : "Liberação recusada");
@@ -1076,8 +1079,8 @@ router.patch(
       return q;
     });
 
-    if (paid.length) await notifyUser(seller.id, "Comissão já paga na troca de vendedor", `${cur.number}: ${paid.length} lançamento(s) de comissão já pagos ficaram com o vendedor anterior e precisam de acerto no financeiro.`);
-    await notifyUser(seller.id, "Você passou a ser o vendedor da venda", `${cur.number} — ${cur.client?.name ?? ""} agora é sua venda.`);
+    if (paid.length) await notifyUser(seller.id, "Comissão já paga na troca de vendedor", `${cur.number}: ${paid.length} lançamento(s) de comissão já pagos ficaram com o vendedor anterior e precisam de acerto no financeiro.`, LINK.quote(cur.id));
+    await notifyUser(seller.id, "Você passou a ser o vendedor da venda", `${cur.number} — ${cur.client?.name ?? ""} agora é sua venda.`, LINK.quote(cur.id));
     await audit(req.user!.id, "QUOTE_SELLER_CHANGED", cur.id, { from: { sellerId: oldSellerId, name: oldName }, to: { sellerId: seller.id, name: seller.name }, paidKept: paid.length, financeUpdated: open.length });
     return ok(res, serializeQuote(updated), paid.length ? `Vendedor trocado. ${paid.length} comissão(ões) já paga(s) ficou(aram) com o anterior — acerte no financeiro.` : "Vendedor trocado");
   })

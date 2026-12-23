@@ -15,6 +15,7 @@ import { pipeToResponse } from "../../utils/stream";
 import { enumQuery } from "../../utils/query";
 import { formatCpf, isValidCpf, onlyDigits } from "../../utils/document";
 import { VacationRequestStatus } from "@prisma/client";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 router.use(authenticate);
@@ -506,6 +507,7 @@ router.patch(
         data: {
           type: "INFO",
           title: "Férias aprovadas",
+          link: LINK.hr("vacations"),
           message: `Suas férias de ${current.startDate.toLocaleDateString("pt-BR")} a ${current.endDate.toLocaleDateString("pt-BR")} foram aprovadas.`,
           userId: current.employee.userId,
         },

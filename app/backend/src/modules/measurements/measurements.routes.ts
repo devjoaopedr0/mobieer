@@ -16,6 +16,7 @@ import { pipeToResponse } from "../../utils/stream";
 import { enumQuery } from "../../utils/query";
 
 import { scheduleChanged } from "./measurements.rules";
+import { LINK } from "../notifications/links.rules";
 const router = Router();
 router.use(authenticate);
 
@@ -31,9 +32,9 @@ async function ensureVisit(id: string, organizationId: string) {
   if (!v) throw new NotFoundError("Medição não encontrada");
   return v;
 }
-async function notify(userId: string | null | undefined, title: string, message: string) {
+async function notify(userId: string | null | undefined, title: string, message: string, link: string) {
   if (!userId) return;
-  await prisma.notification.create({ data: { type: "INFO", title, message, userId } });
+  await prisma.notification.create({ data: { type: "INFO", title, message, userId, link } });
 }
 
 // ---------------------------------------------------------------------------
@@ -225,7 +226,7 @@ router.post(
       include: visitInclude,
     });
     if (visit.technicianId && visit.scheduledAt) {
-      await notify(visit.technicianId, "Medição agendada", `${project.code} — ${project.name}: medição em ${visit.scheduledAt.toLocaleDateString("pt-BR")}.`);
+      await notify(visit.technicianId, "Medição agendada", `${project.code} — ${project.name}: medição em ${visit.scheduledAt.toLocaleDateString("pt-BR")}.`, LINK.measurements);
     }
     // criada pela equipe (sem pedido do cliente no portal): fica registrado quem criou
     await prisma.auditLog.create({
@@ -301,7 +302,7 @@ router.patch(
 
     const nowScheduled = visit.status === "SCHEDULED" && (cur.status !== "SCHEDULED" || +(cur.scheduledAt ?? 0) !== +(visit.scheduledAt ?? 0));
     if (nowScheduled && visit.technicianId && visit.scheduledAt) {
-      await notify(visit.technicianId, "Medição agendada", `${visit.project?.code} — ${visit.project?.name}: medição em ${visit.scheduledAt.toLocaleDateString("pt-BR")}.`);
+      await notify(visit.technicianId, "Medição agendada", `${visit.project?.code} — ${visit.project?.name}: medição em ${visit.scheduledAt.toLocaleDateString("pt-BR")}.`, LINK.measurements);
     }
     if (nowScheduled && visit.scheduledAt) {
       void sendAutomation("MEASUREMENT_SCHEDULED", {
@@ -347,7 +348,8 @@ router.post(
     await notify(
       visit.project?.managerId,
       "Medição concluída",
-      `${visit.project?.code} — ${visit.project?.name}: medição concluída. Prazo do projeto técnico: ${dueAt.toLocaleDateString("pt-BR")}.`
+      `${visit.project?.code} — ${visit.project?.name}: medição concluída. Prazo do projeto técnico: ${dueAt.toLocaleDateString("pt-BR")}.`,
+      LINK.project(visit.projectId, "medicao")
     );
     return ok(res, serializeVisit(visit), "Medição concluída");
   })

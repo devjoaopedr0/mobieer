@@ -4,7 +4,7 @@ import { TechFolderPanel } from "@/components/tech-folder";
 import { AiRenderPanel } from "@/components/ai-render";
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { ArrowLeft, Download, FileSignature, Loader2, Send, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
@@ -103,6 +103,7 @@ const fmtSize = (b: number) => (b > 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1
 
 export function ProjectDetailPage() {
   const { projectId = "" } = useParams();
+  const location = useLocation();
   const qc = useQueryClient();
   const { can } = useAuth();
   const canManage = can("documents.manage");
@@ -239,7 +240,7 @@ export function ProjectDetailPage() {
 
       <ProjectTimeline projectId={p.id} />
 
-      <Tabs defaultValue={new URLSearchParams(window.location.search).get("aba") ?? "visao"}>
+      <Tabs key={location.key} defaultValue={new URLSearchParams(location.search).get("aba") ?? "visao"}>
         <TabsList className="h-auto flex-wrap">
           <TabsTrigger value="visao">Visão geral</TabsTrigger>
           <TabsTrigger value="documents">Documentos ({p._count.documents})</TabsTrigger>

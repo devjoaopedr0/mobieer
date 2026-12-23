@@ -3,6 +3,7 @@ import { prisma } from "../../prisma";
 import { BadRequestError, NotFoundError } from "../../utils/ApiError";
 import type { CreateInventoryInput } from "./inventory.schema";
 import { adjustStock } from "../stock/stock.service";
+import { LINK } from "../notifications/links.rules";
 
 function serializeInventory(inv: {
   id: string;
@@ -231,6 +232,7 @@ export async function updateStatus(inventoryId: string, status: InventoryStatus,
       data: {
         type: NotificationType.INFO,
         title: "Inventário concluído",
+        link: LINK.inventory(inventory.id),
         message: `O inventário "${inventory.name}" foi concluído`,
       },
     });
@@ -260,6 +262,7 @@ export async function autoCreatePendingNotifications() {
         data: {
           type: NotificationType.INVENTORY_PENDING,
           title: "Inventário pendente",
+          link: LINK.inventories,
           message: `Existem ${pending} inventário(s) em andamento`,
         },
       });

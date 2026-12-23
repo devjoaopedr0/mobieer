@@ -10,6 +10,7 @@ import { prisma } from "../../prisma";
 import { notifyUser } from "../../lib/notify";
 import { computeQuote, type QuoteInput } from "./quote.rules";
 import { calcToData, loadPricing, nextQuoteNumber } from "./quote.service";
+import { LINK } from "../notifications/links.rules";
 
 export type ImportRoom = { room: string; cost: number; items: number; unpriced: number };
 
@@ -125,6 +126,6 @@ export async function syncQuoteFromImport(importId: string, actorId: string | nu
     select: { id: true },
   });
   await prisma.auditLog.create({ data: { userId: actorId, action: "QUOTE_CREATED_FROM_PROMOB", entity: "CommercialQuote", entityId: created.id, details: { importId: imp.id, file: imp.fileName, number, total: c.total } } });
-  if (seller.id !== actorId) await notifyUser(seller.id, `Orçamento ${number} criado do Promob`, `Projeto ${imp.project.code}: confira a margem e envie ao cliente.`);
+  if (seller.id !== actorId) await notifyUser(seller.id, `Orçamento ${number} criado do Promob`, `Projeto ${imp.project.code}: confira a margem e envie ao cliente.`, LINK.quote(created.id));
   return { quoteId: created.id, number, created: true, total: c.total };
 }

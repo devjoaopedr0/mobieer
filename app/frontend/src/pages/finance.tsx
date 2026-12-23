@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Area, ComposedChart, Bar, BarChart, CartesianGrid, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowDownCircle, ArrowUpCircle, Calculator, CreditCard as CreditCardIcon, Download, Layers, Loader2, Pencil, Plus, ScanBarcode, Target, Trash2, Upload, Wallet } from "lucide-react";
 import { toast } from "sonner";
+import { useUrlParams } from "@/hooks/use-url-params";
 import { PageHeader } from "@/components/page-header";
 import { FinanceDocuments } from "@/components/finance-documents";
 import { BoletoReader, BoletoImportButton } from "@/components/boleto-reader";
@@ -292,6 +293,9 @@ export function FinancePage() {
   const [cardForm, setCardForm] = useState({ name: "", lastDigits: "", closingDay: "", dueDay: "" });
   const [stmtForm, setStmtForm] = useState<{ cardId: string; referenceMonth: string; file: File | null }>({ cardId: "", referenceMonth: new Date().toISOString().slice(0, 7), file: null });
   const [openStatementId, setOpenStatementId] = useState<string | null>(null);
+  const [tab, setTab] = useState("resumo");
+  const [urlParams, setUrlParams] = useSearchParams();
+  useUrlParams((p) => { const aba = p.get("aba"); if (aba) setTab(aba); });
   const [expForm, setExpForm] = useState({ description: "", category: "", amount: "", date: localIsoDate(), installment: "" });
 
   const statementDetail = useQuery({
@@ -371,7 +375,7 @@ export function FinancePage() {
       </PageHeader>
       <BoletoReader open={boletoRead} onClose={() => setBoletoRead(false)} onCreated={() => { void qc.invalidateQueries({ queryKey: ["finance"] }); void qc.invalidateQueries({ queryKey: ["finance-docs"] }); }} />
 
-      <Tabs defaultValue="resumo">
+      <Tabs value={tab} onValueChange={(v) => { setTab(v); if (urlParams.size) setUrlParams({}, { replace: true }); }}>
         <TabsList className="flex-wrap">
           <TabsTrigger value="resumo">Resumo</TabsTrigger>
           <TabsTrigger value="documentos">Documentos</TabsTrigger>

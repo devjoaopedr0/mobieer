@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, Check, ClipboardList, Loader2, Package, Plus, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
+import { useUrlParams } from "@/hooks/use-url-params";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -107,6 +108,7 @@ export function PartsPage() {
   const qc = useQueryClient();
   const [filtro, setFiltro] = useState({ status: "", q: "", open: "true" });
   const [aberta, setAberta] = useState<string | null>(null);
+  useUrlParams((p) => { const id = p.get("abrir"); if (id) setAberta(id); });
   const [nova, setNova] = useState(false);
 
   const params = useMemo(() => Object.fromEntries(Object.entries(filtro).filter(([, v]) => v)), [filtro]);

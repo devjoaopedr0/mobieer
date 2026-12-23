@@ -46,6 +46,7 @@ import {
 import { issueReceipt } from "./receipt.service";
 import { BoletoError, type InvoiceItem, amountFromText, beneficiaryFromText, dueDateFromText, findBoletoInText, invoiceItemsFromText, parseBoleto } from "./boleto.rules";
 import { extractPdfLines } from "../promob/promob.pdf";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 router.use(authenticate);
@@ -624,7 +625,7 @@ router.post(
 
     await audit(req.user!.id, "FINANCE_DOC_CREATED", doc.id, { docType: doc.docType, amount: money(doc.amount) });
     if (doc.responsibleId && doc.responsibleId !== req.user!.id) {
-      await notifyUser(doc.responsibleId, "Documento financeiro sob sua responsabilidade", `${doc.docType} ${doc.docNumber ?? ""} · ${doc.category}`.trim());
+      await notifyUser(doc.responsibleId, "Documento financeiro sob sua responsabilidade", `${doc.docType} ${doc.docNumber ?? ""} · ${doc.category}`.trim(), LINK.financeDoc(doc.id));
     }
     return ok(res, serialize(doc, await orgAlertDays()), "Documento cadastrado");
   })
@@ -864,7 +865,8 @@ router.post(
         await notifyUser(
           doc.responsibleId,
           doc.status === FinanceStatus.PAGO ? "Documento quitado" : "Pagamento parcial registrado",
-          `${doc.category} · pago ${input.amount.toFixed(2)}${view.remaining > 0 ? ` · restam ${view.remaining.toFixed(2)}` : ""}`
+          `${doc.category} · pago ${input.amount.toFixed(2)}${view.remaining > 0 ? ` · restam ${view.remaining.toFixed(2)}` : ""}`,
+          LINK.financeDoc(doc.id)
         );
       }
       // Recibo automático para recebimento de cliente. O pagamento já está
