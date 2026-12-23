@@ -18,6 +18,7 @@ import {
   taskInclude,
 } from "./installation.service";
 import { ROOM_LABEL, ROOM_TYPES, buildProductivityReport, normalizeTiers } from "./productivity.service";
+import { LINK } from "../notifications/links.rules";
 
 /** Gestão dos montadores: /api/installations */
 const router = Router();
@@ -178,6 +179,7 @@ router.post(
           type: "INFO",
           userId: contractor.userId,
           title: "Novo cômodo para montar",
+          link: LINK.contractorArea,
           message: `${input.roomLabel || ROOM_LABEL[input.roomType]} — ${project.code}.`,
         },
       });

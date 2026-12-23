@@ -23,6 +23,7 @@ import { aiEnabled } from "../../lib/ai";
 import { sendAutomation } from "../../lib/automations";
 import { enumQuery } from "../../utils/query";
 import { deliveryEstimateFor, leadTimeDashboard } from "./leadtime.service";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 router.use(authenticate);
@@ -37,9 +38,9 @@ async function ensureProject(id: string, organizationId: string) {
   if (!p) throw new NotFoundError("Projeto não encontrado");
   return p;
 }
-async function notify(userId: string | null | undefined, title: string, message: string) {
+async function notify(userId: string | null | undefined, title: string, message: string, link: string) {
   if (!userId) return;
-  await prisma.notification.create({ data: { type: "INFO", title, message, userId } });
+  await prisma.notification.create({ data: { type: "INFO", title, message, userId, link } });
 }
 
 // GET /api/production?stage=&all=1  -> painel da esteira
@@ -178,7 +179,8 @@ router.post(
       await notify(
         project.managerId,
         "Produção — etapa avançada",
-        `${project.code} — ${project.name}: agora em "${STAGE_LABEL[target]}".`
+        `${project.code} — ${project.name}: agora em "${STAGE_LABEL[target]}".`,
+        LINK.project(project.id, "producao")
       );
     }
     if (forward) {
@@ -369,7 +371,8 @@ router.put(
       await notify(
         project.managerId,
         "Pedido liberado para saída",
-        `${project.code} — ${project.name}: checklist de saída conferido, pronto para entrega.`
+        `${project.code} — ${project.name}: checklist de saída conferido, pronto para entrega.`,
+        LINK.project(project.id, "producao")
       );
     } else if (!ready && saved.releasedAt) {
       final = await prisma.dispatchChecklist.update({

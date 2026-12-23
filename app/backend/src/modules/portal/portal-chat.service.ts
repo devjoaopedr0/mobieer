@@ -14,6 +14,7 @@ import { STAGE_LABEL as PRODUCTION_LABEL } from "../production/production.servic
 import { STAGE_LABEL as TIMELINE_LABEL } from "../timeline/timeline.service";
 import { clientTimeline } from "../timeline/timeline.portal";
 import { remainingBalance } from "../finance/documents.service";
+import { LINK } from "../notifications/links.rules";
 
 export const portalMessageSelect = {
   id: true,
@@ -240,8 +241,8 @@ export async function notifyTeamOfClientMessage(clientId: string, body: string) 
   const preview = body.length > 140 ? `${body.slice(0, 140)}…` : body;
   const title = `Mensagem de ${client.name} no portal`;
   if (owners.length) {
-    await prisma.notification.createMany({ data: [...new Set(owners)].map((userId) => ({ type: "INFO" as const, title, message: preview, userId })) });
+    await prisma.notification.createMany({ data: [...new Set(owners)].map((userId) => ({ type: "INFO" as const, title, message: preview, userId, link: LINK.clientChat(clientId) })) });
   } else {
-    await notifyUsersWithPermission({ organizationId: client.organizationId, permission: "organization.manage", title, message: preview });
+    await notifyUsersWithPermission({ organizationId: client.organizationId, permission: "organization.manage", title, message: preview, link: LINK.clientChat(clientId) });
   }
 }

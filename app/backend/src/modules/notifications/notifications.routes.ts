@@ -5,6 +5,7 @@ import { ok } from "../../utils/response";
 import { prisma } from "../../prisma";
 import { BadRequestError } from "../../utils/ApiError";
 import { deliverDueReminders } from "../agenda/reminders.service";
+import { withLinks } from "./links.service";
 
 const router = Router();
 
@@ -27,7 +28,7 @@ router.get(
       include: { product: { select: { id: true, name: true, code: true } } },
     });
     const unreadCount = await prisma.notification.count({ where: { ...mine(req.user!.id), read: false } });
-    return ok(res, { items: notifications, unreadCount });
+    return ok(res, { items: await withLinks(notifications, req.user!), unreadCount });
   })
 );
 

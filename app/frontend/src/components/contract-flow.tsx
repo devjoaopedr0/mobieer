@@ -9,11 +9,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiDownload, apiGet, apiPost, apiPut } from "@/services/api";
 import { errorMessage } from "@/lib/errors";
+import { DATE_FIELDS, withToday } from "@/lib/contract-dates";
 import { RepaymentButton } from "@/components/quote-repayment";
 import { useAuth } from "@/hooks/use-auth";
 
 /** Dados que montam o contrato (cliente, projeto, orçamento, pagamento). */
-export type ContractPayload = { clientId: string; projectId?: string | null; quoteId?: string | null } & Record<string, unknown>;
+export type ContractPayload = { clientId: string; projectId?: string | null; quoteId?: string | null; /** só este ambiente do orçamento */ room?: string | null } & Record<string, unknown>;
 type Options = { tipoPedido: string; prazoDias: number | null; preMontagem: boolean };
 type Preview = {
   title: string;
@@ -24,11 +25,13 @@ type Preview = {
   checklist: { key: string; label: string; where: string }[];
   /** contrato refeito: número com o sufixo (377-1) e o aviso que sai no início do PDF */
   revision?: { number: string; version: number; notice: string } | null;
+  /** contratos da mesma venda que este tira do portal (inteiro × por ambiente) */
+  swaps?: { contracts: { number: string | null; room: string | null }[]; blocked: string | null } | null;
   options: { chosen: Options; orderTypes: { code: string; label: string; days: number | null }[]; baseDays: number | null };
 };
 type SavedText = { templateId: string; doc: DocBlock[]; savedAt: string; savedBy: string | null; documentId: string | null; options?: Options | null } | null;
 type Generated = { id: string; fileName: string; requiresSignature: boolean; missing: string[]; version?: number };
-type Target = { clientId: string; projectId: string | null };
+type Target = { clientId: string; projectId: string | null; room?: string; quoteId?: string };
 type Draft = { title: string; html: string; savedAt: string | null; target: Target; fields: { values: Record<string, string>; labels: Record<string, string> } };
 /** o que mudou no sistema desde o texto salvo */
 type Change = { label: string; from: string; to: string; edited: boolean };
@@ -37,8 +40,7 @@ type Step =
   | { kind: "changed"; preview: Preview; target: Target; saved: NonNullable<SavedText>; changes: Change[]; tables: string[]; legacy: boolean };
 
 // a data do contrato muda todo dia: não conta como "mudou no sistema"
-const VOLATILE = new Set(["contrato.data", "contrato.dataExtenso"]);
-const stable = (values: Record<string, string>) => Object.fromEntries(Object.entries(values).filter(([k]) => !VOLATILE.has(k)));
+const stable = (values: Record<string, string>) => Object.fromEntries(Object.entries(values).filter(([k]) => !DATE_FIELDS.has(k)));
 
 const sameOptions = (a: Options, b: Options) => a.tipoPedido === b.tipoPedido && (a.prazoDias ?? null) === (b.prazoDias ?? null) && a.preMontagem === b.preMontagem;
 
@@ -212,8 +214,10 @@ export function useContractFlow(opts: { templateId: string | null; payload: () =
   const open = useMutation({
     mutationFn: async (fresh?: boolean) => {
       let p = await preview(null);
-      const target = { clientId: p.meta.clientId, projectId: p.meta.projectId ?? null };
-      const saved = fresh ? null : (await apiGet<{ data: SavedText }>("/templates/contract-text", { clientId: target.clientId, projectId: target.projectId ?? undefined })).data;
+      const { room, quoteId } = opts.payload();
+      // por ambiente: cada um tem o seu texto guardado
+      const target: Target = { clientId: p.meta.clientId, projectId: p.meta.projectId ?? null, ...(room && quoteId ? { room, quoteId } : {}) };
+      const saved = fresh ? null : (await apiGet<{ data: SavedText }>("/templates/contract-text", { ...target, projectId: target.projectId ?? undefined })).data;
       // reabrir com as mesmas opções escolhidas da última vez
       if (saved?.options && !sameOptions(saved.options, p.options.chosen)) p = await preview(saved.options);
       return { p, target, saved };
@@ -228,7 +232,7 @@ export function useContractFlow(opts: { templateId: string | null; payload: () =
       if (saved?.doc.length) {
         const d = diffSaved(saved, p);
         if (d.changes.length || d.tables.length || d.legacy) setStep({ kind: "changed", preview: p, target, saved, ...d });
-        else openEditor(p, target, blocksToHtml(saved.doc), saved.savedAt, saved.options ?? p.options.chosen);
+        else openEditor(p, target, blocksToHtml(withToday(saved.doc, p.values)), saved.savedAt, saved.options ?? p.options.chosen);
         return;
       }
       setStep({ kind: "prepare", preview: p, target, options: p.options.chosen });
@@ -246,7 +250,7 @@ export function useContractFlow(opts: { templateId: string | null; payload: () =
   // texto salvo + orçamento mudou: atualiza os campos e quadros e já salva
   const update = useMutation({
     mutationFn: async (s: Extract<Step, { kind: "changed" }>) => {
-      const doc = applyUpdate(s.saved, s.preview);
+      const doc = withToday(applyUpdate(s.saved, s.preview), s.preview.values);
       const o = s.saved.options ?? s.preview.options.chosen;
       await apiPut("/templates/contract-text", { ...s.target, templateId: opts.templateId, doc, options: o });
       return { s, doc, o };
@@ -315,7 +319,7 @@ export function useContractFlow(opts: { templateId: string | null; payload: () =
             </div>
             <DialogFooter className="flex-wrap gap-2">
               <Button variant="ghost" disabled={busy} onClick={() => confirm("Regenerar do zero? O texto corrigido é descartado e o contrato é montado de novo pelo modelo.") && discard.mutate(step.target)}>Regenerar do zero</Button>
-              <Button variant="outline" disabled={busy} onClick={() => openEditor(step.preview, step.target, blocksToHtml(step.saved.doc), step.saved.savedAt, step.saved.options ?? step.preview.options.chosen)}>Manter como está</Button>
+              <Button variant="outline" disabled={busy} onClick={() => openEditor(step.preview, step.target, blocksToHtml(withToday(step.saved.doc, step.preview.values)), step.saved.savedAt, step.saved.options ?? step.preview.options.chosen)}>Manter como está</Button>
               <Button disabled={busy} onClick={() => update.mutate(step)}>{update.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Atualizar o texto</Button>
             </DialogFooter>
           </>
@@ -387,6 +391,12 @@ function PrepareStep({ step, busy, onChange, onCancel, onOpen }: { step: Extract
             <p className="text-xs">No início do PDF, em negrito: <span className="italic">“{step.preview.revision.notice}”</span></p>
             <p className="text-xs text-muted-foreground">O texto do aviso é configurado em Modelos de documentos.</p>
           </div>
+        )}
+        {step.preview.swaps && (
+          <p className="flex gap-2 rounded-md border border-warning/40 bg-warning/5 p-3 text-xs">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
+            {step.preview.swaps.blocked ?? `Ao gerar, sai do portal do cliente: ${step.preview.swaps.contracts.map((c) => `Nº ${c.number ?? "—"} (${c.room ?? "todos os ambientes"})`).join(", ")}. A mesma venda não fica em dois contratos.`}
+          </p>
         )}
         {step.preview.checklist.length > 0 ? (
           <div className="space-y-1 rounded-md border border-warning/40 bg-warning/5 p-3">

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, HardHat, KeyRound, LogIn, LogOut, Loader2, Pencil, Plus, Trash2, Wallet } from "lucide-react";
 import { toast } from "sonner";
+import { useUrlParams } from "@/hooks/use-url-params";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -44,6 +45,7 @@ export function ContractorsPage() {
   const canManage = can("hr.employees.manage");
 
   const [tab, setTab] = useState("equipe");
+  useUrlParams((p) => { const aba = p.get("aba"); if (aba) setTab(aba); });
   const [dialog, setDialog] = useState<null | "new" | "edit" | "checkin">(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [editing, setEditing] = useState<Contractor | null>(null);

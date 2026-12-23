@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Loader2, Send } from "lucide-react";
 import { toast } from "sonner";
+import { useUrlParams } from "@/hooks/use-url-params";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,6 +33,7 @@ export function PortalConversationsPage() {
     refetchInterval: 15_000,
   });
   const [activeId, setActiveId] = useState<string | null>(null);
+  useUrlParams((p) => { const id = p.get("cliente"); if (id) setActiveId(id); });
   const items = list.data?.data ?? [];
   const active = items.find((c) => c.clientId === activeId) ?? items[0] ?? null;
 

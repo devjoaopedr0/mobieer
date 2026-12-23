@@ -2,6 +2,7 @@
  * Área do montador logado: /api/me/contractor
  * Só enxerga os próprios dados (ligação User -> Contractor).
  */
+import { withLinks } from "../notifications/links.service";
 import { Router, type Request } from "express";
 import { z } from "zod";
 import { RoomType } from "@prisma/client";
@@ -493,7 +494,7 @@ router.get(
       select: { id: true, type: true, title: true, message: true, read: true, link: true, createdAt: true },
     });
     const unread = await prisma.notification.count({ where: { userId: req.user!.id, read: false } });
-    return ok(res, { items: rows, unreadCount: unread });
+    return ok(res, { items: await withLinks(rows, req.user!), unreadCount: unread });
   })
 );
 

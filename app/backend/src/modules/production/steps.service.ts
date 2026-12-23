@@ -8,6 +8,7 @@ import { sendAutomation } from "../../lib/automations";
 import { notifyUsersWithPermission } from "../../lib/notify";
 import { STAGE_LABEL, STAGE_TIMESTAMP, stageIndex } from "./production.service";
 import { STEP_LABEL, STEP_ORDER, parseStepDays, planDueDates, stepAlert } from "./steps.rules";
+import { LINK } from "../notifications/links.rules";
 
 export const STEP_DAYS_SETTING = "production.stepDays";
 
@@ -115,11 +116,12 @@ export async function notifyStep(opts: {
   managerId: string | null;
   title: string;
   message: string;
+  link: string;
   excludeUserId?: string | null;
 }) {
   const ids = [...new Set([opts.responsibleId, opts.managerId].filter((x): x is string => !!x && x !== opts.excludeUserId))];
   if (ids.length) {
-    await prisma.notification.createMany({ data: ids.map((userId) => ({ type: "INFO" as const, title: opts.title, message: opts.message, userId })) });
+    await prisma.notification.createMany({ data: ids.map((userId) => ({ type: "INFO" as const, title: opts.title, message: opts.message, userId, link: opts.link })) });
     return ids.length;
   }
   return notifyUsersWithPermission({
@@ -127,6 +129,7 @@ export async function notifyStep(opts: {
     permission: "production.steps",
     title: opts.title,
     message: opts.message,
+    link: opts.link,
     excludeUserId: opts.excludeUserId,
   });
 }
@@ -140,7 +143,7 @@ export async function runProductionStepAlerts(now = new Date()) {
       dueAt: { not: null, lte: new Date(now.getTime() + 86_400_000) },
       order: { stage: { not: "DELIVERED" }, project: { status: { notIn: ["COMPLETED", "CANCELLED"] } } },
     },
-    include: { order: { select: { organizationId: true, project: { select: { code: true, name: true, managerId: true } } } } },
+    include: { order: { select: { organizationId: true, project: { select: { id: true, code: true, name: true, managerId: true } } } } },
   });
   let dueSoon = 0;
   let overdue = 0;
@@ -154,6 +157,7 @@ export async function runProductionStepAlerts(now = new Date()) {
       responsibleId: s.responsibleId,
       managerId: p.managerId,
       title: kind === "OVERDUE" ? "Produção atrasada" : "Prazo de etapa próximo",
+      link: LINK.project(p.id, "producao"),
       message:
         kind === "OVERDUE"
           ? `${p.code} — ${p.name}: a etapa "${STEP_LABEL[s.step]}" venceu em ${data}${s.status === "BLOCKED" ? " e está bloqueada" : ""}.`

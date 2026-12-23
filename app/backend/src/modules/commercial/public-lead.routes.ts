@@ -13,6 +13,7 @@ import { asyncHandler } from "../../utils/asyncHandler";
 import { BadRequestError } from "../../utils/ApiError";
 import { ok } from "../../utils/response";
 import { rateLimit } from "../../utils/rate-limit";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 
@@ -55,6 +56,7 @@ router.post(
       organizationId: org.id,
       permission: "commercial.leads.manage",
       title: "Novo lead na fila",
+      link: LINK.commercial("leads"),
       message: `${input.name} · ${input.projectType} — pelo site. Quem pegar primeiro fica com ele.`,
     });
     return ok(res, { id: lead.id }, "Recebemos seu pedido! Em breve entraremos em contato.");

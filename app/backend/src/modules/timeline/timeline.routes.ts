@@ -31,6 +31,7 @@ import {
   progressPercent,
   syncPlan,
 } from "./timeline.service";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router({ mergeParams: true });
 router.use(authenticate);
@@ -192,7 +193,7 @@ router.patch(
     // quem passou a responder pela etapa fica sabendo
     if (input.responsibleId && input.responsibleId !== current.responsibleId && input.responsibleId !== req.user!.id) {
       const p = await prisma.project.findUnique({ where: { id: projectId }, select: { code: true, name: true } });
-      await notifyUser(input.responsibleId, `Você é responsável por "${STAGE_LABEL[key]}"`, `${p?.code} · ${p?.name}`);
+      await notifyUser(input.responsibleId, `Você é responsável por "${STAGE_LABEL[key]}"`, `${p?.code} · ${p?.name}`, LINK.project(projectId));
     }
 
     const updated = await prisma.projectStage.findUniqueOrThrow({ where: { id: current.id }, include: stageInclude });

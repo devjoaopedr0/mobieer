@@ -3,7 +3,8 @@
  * sua sequência.
  * - contrato: continua a sequência dos contratos antigos (o ponto de partida é
  *   configurável na tela de Modelos). Gerar de novo o contrato do mesmo cliente
- *   e projeto reaproveita o número, salvo se o anterior foi cancelado;
+ *   e projeto reaproveita o número, salvo se o anterior foi cancelado. No contrato
+ *   por ambiente, cada ambiente tem o seu número na mesma sequência;
  * - orçamento: ORC-00001, ORC-00002…, também com ponto de partida configurável.
  *   As versões repetem o número; adendo usa o número do orçamento com -A1.
  *
@@ -11,6 +12,8 @@
  * auditoria guarda o número usado e entra no maior número já emitido.
  */
 import { prisma } from "../../prisma";
+import { contractInfo } from "./contract-room";
+import { inScope, type ContractScope } from "./contract-room.rules";
 import { normalizeNotice, replacementNotice, revisionNumber } from "./contract-revision.rules";
 
 const CONTRACT_KEY = "contracts.numbering";
@@ -181,22 +184,30 @@ export async function compactQuoteNumbers(organizationId: string, threshold: num
   });
 }
 
-async function previousNumber(organizationId: string, clientId: string, projectId: string | null) {
-  // um contrato cancelado não cede o número ao contrato seguinte
-  const cancelled = await prisma.auditLog.findMany({ where: { action: "CONTRACT_CANCELLED", entity: "ProjectDocument" }, select: { entityId: true } });
-  const prev = await prisma.projectDocument.findFirst({
-    where: { organizationId, clientId, projectId, type: "CONTRATO", number: { not: null }, id: { notIn: cancelled.map((a) => a.entityId).filter((x): x is string => Boolean(x)) } },
+async function previousNumber(organizationId: string, clientId: string, projectId: string | null, scope: ContractScope) {
+  const docs = await prisma.projectDocument.findMany({
+    where: { organizationId, clientId, projectId, type: "CONTRATO", number: { not: null } },
     orderBy: { createdAt: "desc" },
-    select: { number: true },
+    select: { id: true, number: true },
   });
-  return prev?.number ?? null;
+  const info = await contractInfo(docs.map((d) => d.id));
+  // um contrato cancelado não cede o número ao contrato seguinte
+  return docs.find((d) => !info.get(d.id)!.cancelled && inScope(info.get(d.id)!, scope))?.number ?? null;
+}
+
+/** Número guardado para este cliente; vale uma vez só (os outros contratos dele seguem a sequência). */
+async function heldNumber(organizationId: string, clientId: string, scope: ContractScope) {
+  const held = (await readSetting(CONTRACT_KEY)).reserved[clientId];
+  if (!held || !scope) return held ?? null;
+  const used = await prisma.projectDocument.count({ where: { organizationId, type: "CONTRATO", number: held } });
+  return used ? null : held;
 }
 
 /** Número do contrato deste cliente/projeto: o que ele já tem, ou o próximo da sequência dos contratos. */
-export async function contractNumberFor(organizationId: string, clientId: string, projectId: string | null): Promise<{ number: string; reused: boolean }> {
-  const prev = await previousNumber(organizationId, clientId, projectId);
+export async function contractNumberFor(organizationId: string, clientId: string, projectId: string | null, scope: ContractScope = null): Promise<{ number: string; reused: boolean }> {
+  const prev = await previousNumber(organizationId, clientId, projectId, scope);
   if (prev) return { number: prev, reused: true };
-  const held = (await readSetting(CONTRACT_KEY)).reserved[clientId];
+  const held = await heldNumber(organizationId, clientId, scope);
   if (held) return { number: held, reused: false };
   const n = await nextContractNumber();
   await setNextContractNumber(n + 1);
@@ -204,8 +215,8 @@ export async function contractNumberFor(organizationId: string, clientId: string
 }
 
 /** Número que este cliente/projeto teria, sem reservar (para a prévia). */
-export async function peekContractNumber(organizationId: string, clientId: string, projectId: string | null): Promise<string> {
-  return (await previousNumber(organizationId, clientId, projectId)) ?? (await readSetting(CONTRACT_KEY)).reserved[clientId] ?? String(await nextContractNumber());
+export async function peekContractNumber(organizationId: string, clientId: string, projectId: string | null, scope: ContractScope = null): Promise<string> {
+  return (await previousNumber(organizationId, clientId, projectId, scope)) ?? (await heldNumber(organizationId, clientId, scope)) ?? String(await nextContractNumber());
 }
 
 // ---------------- Revisão do contrato (377 → 377-1) ----------------

@@ -6,6 +6,7 @@ import { whereHasPermission } from "./user-roles";
 import { env } from "../config/env";
 import { prisma } from "../prisma";
 import { clientAlertText, newAlertStore, routeKey, serverAlertText, shouldAlert } from "./monitoring.rules";
+import { LINK } from "../modules/notifications/links.rules";
 
 const store = newAlertStore();
 
@@ -16,7 +17,7 @@ async function notifyAdmins(organizationId: string | null | undefined, title: st
     take: 50,
   });
   if (!users.length) return;
-  await prisma.notification.createMany({ data: users.map((u) => ({ type: "INFO" as const, title, message, userId: u.id })) });
+  await prisma.notification.createMany({ data: users.map((u) => ({ type: "INFO" as const, title, message, userId: u.id, link: LINK.audit })) });
 }
 
 /** Erro 5xx no backend. Nunca lança: monitorar não pode piorar o erro original. */

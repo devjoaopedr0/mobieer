@@ -1,6 +1,8 @@
 /** Busca no banco de quem é cada contrato e barra o que está fora da carteira (contract-visibility.rules). */
 import { prisma } from "../../prisma";
 import { ForbiddenError } from "../../utils/ApiError";
+import { currentContract } from "./contract-room";
+import type { ContractScope } from "./contract-room.rules";
 import { canReadContractText, isOwnContract, onlyOwnContracts, type ContractOwner } from "./contract-visibility.rules";
 
 type VisibilityUser = { id: string; organizationId: string; permissions: string[] };
@@ -42,13 +44,13 @@ export async function assertDocumentVisible(user: VisibilityUser, doc: { id: str
 }
 
 /** Texto salvo do contrato deste cliente e projeto. */
-export async function assertContractTextVisible(user: VisibilityUser, target: { clientId: string; projectId?: string | null }) {
+export async function assertContractTextVisible(user: VisibilityUser, target: { clientId: string; projectId?: string | null; scope?: ContractScope }) {
   if (!onlyOwnContracts(user.permissions)) return;
   const where = { organizationId: user.organizationId, clientId: target.clientId, projectId: target.projectId ?? null };
   const [client, quotes, doc] = await Promise.all([
     prisma.client.findFirst({ where: { id: target.clientId, organizationId: user.organizationId }, select: { sellerId: true, attendantId: true } }),
     prisma.commercialQuote.findMany({ where: { ...where, kind: "PADRAO", status: { not: "CANCELLED" } }, select: { sellerId: true, status: true } }),
-    prisma.projectDocument.findFirst({ where: { ...where, type: "CONTRATO", supersededBy: { none: {} } }, orderBy: { createdAt: "desc" }, select: { id: true } }),
+    currentContract(where, target.scope ?? null),
   ]);
   const contract = doc ? (await contractOwners(user.organizationId, [doc.id])).get(doc.id) ?? null : null;
   const ok = canReadContractText(user.id, {

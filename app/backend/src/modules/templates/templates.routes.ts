@@ -12,6 +12,7 @@ import { storage, buildStorageKey } from "../../lib/storage";
 import {
   MERGE_FIELDS,
   DEFAULT_CONTRACT_BODY,
+  brl,
   buildContractContext,
   contractChecklist,
   renderContractBody,
@@ -24,8 +25,10 @@ import { CONTRACT_TITLE_SIZE, contractDocPdf, contractHtml, docBlocksSchema, doc
 import { assertContractAccess } from "./contract-access";
 import { assertContractTextVisible, assertDocumentVisible, assertPreviewVisible, visibleDocuments } from "./contract-visibility";
 import { onlyOwnContracts } from "./contract-visibility.rules";
-import { contractState, directCancelBlock } from "./contract-state.rules";
+import { contractState, directCancelBlock, staleQuoteBlock } from "./contract-state.rules";
 import { discardContractText, loadContractText, saveContractText } from "./contract-text";
+import { contractInfo, overlappingContracts } from "./contract-room";
+import { overlapBlock, roomOrder, roomsMissing, roomsOf, type ContractScope } from "./contract-room.rules";
 import { ORDER_TYPES, contractOptionsSchema, suggestedDays } from "./contract-options";
 import { contractNumberFor, contractRevision, getReplacementNotice, nextContractNumber, nextQuoteSequence, peekContractNumber, renumberOldQuotes, setNextContractNumber, setNextQuoteNumber, setReplacementNotice } from "./contract-number";
 import { DEFAULT_REPLACEMENT_NOTICE, MAX_NOTICE_LENGTH, NOTICE_FIELDS, docStartsWith } from "./contract-revision.rules";
@@ -80,7 +83,21 @@ const serialize = (t: {
 
 // ---------------- texto do contrato no editor (salvo enquanto a pessoa edita) ----------------
 
-const textTarget = z.object({ clientId: z.string().min(1), projectId: z.string().min(1).optional().nullable() });
+const textTarget = z.object({
+  clientId: z.string().min(1),
+  projectId: z.string().min(1).optional().nullable(),
+  /** contrato por ambiente: o ambiente e o orçamento de onde ele sai */
+  room: z.string().trim().min(1).max(200).optional().nullable(),
+  quoteId: z.string().min(1).optional().nullable(),
+});
+
+/** Texto de um ambiente só: o orçamento tem de ser deste cliente. Sem ambiente, é o contrato inteiro. */
+async function textScope(organizationId: string, t: z.infer<typeof textTarget>): Promise<ContractScope> {
+  if (!t.room) return null;
+  const q = t.quoteId ? await prisma.commercialQuote.findFirst({ where: { id: t.quoteId, organizationId, clientId: t.clientId }, select: { number: true } }) : null;
+  if (!q) throw new NotFoundError("Orçamento do contrato por ambiente não encontrado");
+  return { room: t.room, quoteNumber: q.number };
+}
 
 async function ensureTextTarget(organizationId: string, clientId: string, projectId?: string | null) {
   const [client, project] = await Promise.all([
@@ -96,10 +113,11 @@ router.get(
   "/contract-text",
   requirePermission("documents.read"),
   asyncHandler(async (req, res) => {
-    const t = textTarget.parse({ clientId: req.query.clientId, projectId: req.query.projectId || null });
+    const t = textTarget.parse({ clientId: req.query.clientId, projectId: req.query.projectId || null, room: req.query.room || null, quoteId: req.query.quoteId || null });
     await ensureTextTarget(req.user!.organizationId, t.clientId, t.projectId);
-    await assertContractTextVisible(req.user!, t);
-    return ok(res, await loadContractText(t.clientId, t.projectId));
+    const scope = await textScope(req.user!.organizationId, t);
+    await assertContractTextVisible(req.user!, { ...t, scope });
+    return ok(res, await loadContractText(t.clientId, t.projectId, scope));
   })
 );
 
@@ -110,9 +128,10 @@ router.put(
   asyncHandler(async (req, res) => {
     const input = textTarget.extend({ templateId: z.string().min(1), doc: docBlocksSchema, options: contractOptionsSchema.nullable().optional() }).parse(req.body);
     await ensureTextTarget(req.user!.organizationId, input.clientId, input.projectId);
-    await assertContractAccess(req.user!, input);
-    const prev = await loadContractText(input.clientId, input.projectId);
-    const saved = await saveContractText(input.clientId, input.projectId, { templateId: input.templateId, doc: input.doc, savedBy: req.user!.name, documentId: prev?.documentId ?? null, options: input.options ?? prev?.options ?? null });
+    const scope = await textScope(req.user!.organizationId, input);
+    await assertContractAccess(req.user!, { ...input, scope });
+    const prev = await loadContractText(input.clientId, input.projectId, scope);
+    const saved = await saveContractText(input.clientId, input.projectId, { templateId: input.templateId, doc: input.doc, savedBy: req.user!.name, documentId: prev?.documentId ?? null, options: input.options ?? prev?.options ?? null }, scope);
     return ok(res, saved, "Texto do contrato salvo");
   })
 );
@@ -124,9 +143,10 @@ router.post(
   asyncHandler(async (req, res) => {
     const t = textTarget.parse(req.body);
     await ensureTextTarget(req.user!.organizationId, t.clientId, t.projectId);
-    await assertContractAccess(req.user!, t);
-    await discardContractText(t.clientId, t.projectId);
-    await prisma.auditLog.create({ data: { userId: req.user!.id, action: "CONTRACT_TEXT_DISCARDED", entity: "Client", entityId: t.clientId, details: { projectId: t.projectId ?? null } } });
+    const scope = await textScope(req.user!.organizationId, t);
+    await assertContractAccess(req.user!, { ...t, scope });
+    await discardContractText(t.clientId, t.projectId, scope);
+    await prisma.auditLog.create({ data: { userId: req.user!.id, action: "CONTRACT_TEXT_DISCARDED", entity: "Client", entityId: t.clientId, details: { projectId: t.projectId ?? null, room: scope?.room ?? null } } });
     return ok(res, { discarded: true }, "Texto descartado: o contrato volta a sair do modelo");
   })
 );
@@ -161,11 +181,8 @@ router.get(
     });
     const docs = await visibleDocuments(req.user!, latest);
     // o orçamento de cada contrato fica no registro da geração
-    const logs = await prisma.auditLog.findMany({
-      where: { action: "CONTRACT_GENERATED", entityId: { in: docs.map((d) => d.id) } },
-      select: { entityId: true, details: true },
-    });
-    const quoteOf = new Map(logs.map((l) => [l.entityId, ((l.details ?? {}) as { quoteId?: string | null }).quoteId ?? null]));
+    const info = await contractInfo(docs.map((d) => d.id));
+    const quoteOf = new Map([...info].map(([id, i]) => [id, i.quoteId]));
     const quoteIds = [...new Set([...quoteOf.values()].filter((x): x is string => !!x))];
     const [quotes, approved, cancelLogs] = await Promise.all([
       prisma.commercialQuote.findMany({ where: { id: { in: quoteIds }, organizationId: orgId }, select: { id: true, number: true, version: true, status: true } }),
@@ -173,7 +190,7 @@ router.get(
         where: { organizationId: orgId, status: "APPROVED", ...(ownOnly ? { sellerId: req.user!.id } : {}) },
         orderBy: { approvedAt: "desc" },
         take: 200,
-        select: { id: true, number: true, version: true, total: true, approvedAt: true, client: { select: { id: true, name: true } }, project: { select: { id: true, code: true, name: true } } },
+        select: { id: true, number: true, version: true, total: true, approvedAt: true, client: { select: { id: true, name: true } }, project: { select: { id: true, code: true, name: true } }, items: { where: { included: true }, orderBy: { position: "asc" }, select: { room: true, description: true } } },
       }),
       prisma.auditLog.findMany({ where: { action: "CONTRACT_CANCELLED", entityId: { in: docs.map((d) => d.id) } }, select: { entityId: true, details: true } }),
     ]);
@@ -182,13 +199,20 @@ router.get(
     const accepted = await prisma.commercialQuote.findMany({ where: { organizationId: orgId, status: "APPROVED", number: { in: [...new Set(quotes.map((q) => q.number))] } }, select: { number: true } });
     const acceptedNumbers = new Set(accepted.map((q) => q.number));
     const quoteById = new Map(quotes.map((q) => [q.id, q]));
-    const texts = await Promise.all(docs.map((d) => loadContractText(d.client.id, d.project?.id ?? null)));
+    const texts = await Promise.all(docs.map((d) => {
+      const i = info.get(d.id)!;
+      return loadContractText(d.client.id, d.project?.id ?? null, i.room && i.quoteNumber ? { room: i.room, quoteNumber: i.quoteNumber } : null);
+    }));
     const stateOf = (d: { id: string }) => {
       const q = quoteById.get(quoteOf.get(d.id) ?? "");
-      return contractState({ quoteStatus: q?.status ?? null, otherVersionAccepted: !!q && q.status !== "APPROVED" && acceptedNumbers.has(q.number), cancelledByHand: cancelled.has(d.id) });
+      return contractState({ quoteStatus: q?.status ?? null, otherVersionAccepted: !!q && q.status !== "APPROVED" && acceptedNumbers.has(q.number), cancelledByHand: cancelled.has(d.id), swapped: info.get(d.id)!.replaced });
     };
     // contrato cancelado ou de versão trocada não conta: a venda aceita volta para "sem contrato"
-    const withContract = new Set(docs.filter((d) => stateOf(d) === "ACTIVE").map((d) => `${d.client.id}:${d.project?.id ?? "-"}`));
+    const active = docs.filter((d) => stateOf(d) === "ACTIVE");
+    const withContract = new Set(active.filter((d) => !info.get(d.id)!.room).map((d) => `${d.client.id}:${d.project?.id ?? "-"}`));
+    // por ambiente: a venda só sai da lista quando todos os ambientes têm contrato
+    const roomsDone = (q: { number: string }) => active.map((d) => info.get(d.id)!).filter((i) => i.room && i.quoteNumber === q.number).map((i) => i.room!);
+    const missingOf = (q: { number: string; items: { room: string | null; description: string }[] }) => roomsMissing(roomsOf(q.items.map((i) => ({ room: i.room || i.description }))), roomsDone(q));
     return ok(res, {
       contracts: docs.map((d, i) => {
         const qid = quoteOf.get(d.id) ?? null;
@@ -198,14 +222,17 @@ router.get(
           visibleToClient: d.visibleToClient, templateId: d.templateId, client: d.client, project: d.project,
           quote: q ? { id: q.id, number: q.number, version: q.version, status: q.status } : null,
           state: stateOf(d),
+          /** contrato de um ambiente só; null = todos os ambientes */
+          room: info.get(d.id)!.room,
+          swapped: info.get(d.id)!.replaced,
           cancelReason: cancelled.get(d.id) ?? null,
           // há texto corrigido no editor guardado para este contrato
           edited: Boolean(texts[i]),
         };
       }),
       pending: approved
-        .filter((q) => !withContract.has(`${q.client.id}:${q.project?.id ?? "-"}`) && !(q.project && withContract.has(`${q.client.id}:-`)))
-        .map((q) => ({ id: q.id, number: q.number, version: q.version, total: Number(q.total), approvedAt: q.approvedAt, client: q.client, project: q.project })),
+        .filter((q) => !withContract.has(`${q.client.id}:${q.project?.id ?? "-"}`) && !(q.project && withContract.has(`${q.client.id}:-`)) && (!roomsDone(q).length || missingOf(q).length > 0))
+        .map((q) => ({ id: q.id, missingRooms: roomsDone(q).length ? missingOf(q) : [], number: q.number, version: q.version, total: Number(q.total), approvedAt: q.approvedAt, client: q.client, project: q.project })),
     });
   })
 );
@@ -224,13 +251,9 @@ router.post(
     });
     if (!doc) throw new NotFoundError("Contrato não encontrado");
     await assertDocumentVisible(req.user!, { id: doc.id, type: "CONTRATO" });
-    const [made, gone] = await Promise.all([
-      prisma.auditLog.findFirst({ where: { action: "CONTRACT_GENERATED", entityId: doc.id }, select: { details: true } }),
-      prisma.auditLog.findFirst({ where: { action: "CONTRACT_CANCELLED", entityId: doc.id }, select: { id: true } }),
-    ]);
-    const quoteId = ((made?.details ?? {}) as { quoteId?: string | null }).quoteId ?? null;
+    const { quoteId, cancelled, replaced } = (await contractInfo([doc.id])).get(doc.id)!;
     const quote = quoteId ? await prisma.commercialQuote.findFirst({ where: { id: quoteId, organizationId }, select: { status: true } }) : null;
-    const state = contractState({ quoteStatus: quote?.status ?? null, otherVersionAccepted: false, cancelledByHand: !!gone });
+    const state = contractState({ quoteStatus: quote?.status ?? null, otherVersionAccepted: false, cancelledByHand: cancelled, swapped: replaced });
     const blocked = directCancelBlock(state, quote?.status ?? null);
     if (blocked) throw new BadRequestError(blocked);
     await prisma.$transaction([
@@ -490,6 +513,8 @@ const contractInput = z.object({
   promobImportId: z.string().min(1).optional().nullable(),
   /** orçamento aceito: o pedido, o pagamento e as parcelas saem dele */
   quoteId: z.string().min(1).optional().nullable(),
+  /** contrato só deste ambiente do orçamento (vazio = todos) */
+  room: z.string().trim().min(1).max(200).optional().nullable(),
   entrada: z.coerce.number().min(0).optional().nullable(),
   parcelas: z.coerce.number().int().min(0).max(240).optional().nullable(),
   valorParcela: z.coerce.number().min(0).optional().nullable(),
@@ -505,12 +530,27 @@ const contractInput = z.object({
   opcoes: contractOptionsSchema.optional().nullable(),
 });
 
+/** Barra o contrato de versão cancelada, recusada ou substituída do orçamento. */
+async function assertCurrentQuote(organizationId: string, quoteId: string) {
+  const q = await prisma.commercialQuote.findFirst({ where: { id: quoteId, organizationId }, select: { number: true, version: true, status: true } });
+  if (!q || (q.status !== "CANCELLED" && q.status !== "REJECTED")) return;
+  const accepted = await prisma.commercialQuote.findFirst({ where: { organizationId, number: q.number, status: "APPROVED" }, orderBy: { version: "desc" }, select: { version: true } });
+  const blocked = staleQuoteBlock(q, accepted?.version ?? null);
+  if (blocked) throw new BadRequestError(blocked);
+}
+
 /** Orçamento do contrato, conferindo que é do mesmo cliente. */
 async function orderFor(input: z.infer<typeof contractInput>, organizationId: string) {
+  if (input.room && !input.quoteId) throw new BadRequestError("O contrato por ambiente sai de um orçamento");
   if (input.quoteId) {
     const order = await loadContractOrder(organizationId, input.quoteId);
     if (order.clientId !== input.clientId) throw new BadRequestError("O orçamento é de outro cliente");
-    return order;
+    await assertCurrentQuote(organizationId, input.quoteId);
+    if (!input.room) return order;
+    if (roomsOf(order.items).length < 2) throw new BadRequestError("Este orçamento tem um ambiente só: gere o contrato normal");
+    const only = roomOrder(order, input.room);
+    if (!only) throw new BadRequestError(`O ambiente "${input.room}" não está neste orçamento`);
+    return only;
   }
   // projetos escolhidos: usa o orçamento de cada um (o Promob escolhido à mão vale mais)
   const ids = input.projectIds?.length ? input.projectIds : input.projectId ? [input.projectId] : [];
@@ -533,8 +573,33 @@ async function previewQuoteIds(input: z.infer<typeof contractInput>, organizatio
   return [...new Set([firstId, ...quoteIds])];
 }
 
+/** O escopo do contrato: o ambiente escolhido, ou null para o contrato inteiro. */
+const scopeOf = (input: z.infer<typeof contractInput>, order: { number: string; items: { room: string }[] } | null): ContractScope => (input.room && order ? { room: order.items[0].room.trim(), quoteNumber: order.number } : null);
+
+/** Contratos da mesma venda que saem de cena quando este for gerado. */
+async function overlapFor(organizationId: string, meta: { clientId: string; projectId: string | null }, scope: ContractScope, order: { number: string } | null) {
+  const others = await overlappingContracts({ organizationId, clientId: meta.clientId, projectId: meta.projectId }, scope, order ? order.number.split(" + ") : []);
+  return { others, blocked: overlapBlock(others) };
+}
+
 /** Título do contrato: "Contrato Nº 1520", com o nome do cliente pequeno embaixo. */
 const contractHeading = (number: string) => `Contrato Nº ${number}`;
+
+/** Prévia e geração usam o mesmo contexto; no contrato por ambiente, nada da venda inteira entra no texto. */
+async function contextFor(organizationId: string, input: z.infer<typeof contractInput>, order: Awaited<ReturnType<typeof orderFor>>) {
+  if (!input.room || !order) return buildContractContext(organizationId, input, order);
+  const down = order.installments.filter((p) => p.label === "ENTRADA").reduce((s, p) => s + Math.round(p.amount * 100), 0) / 100;
+  const rest = order.installments.filter((p) => p.label !== "ENTRADA");
+  const ctx = await buildContractContext(organizationId, { ...input, entrada: down || null, parcelas: rest.length || null, valorParcela: rest[0]?.amount ?? null, condicaoPagamento: order.condition }, order);
+  Object.assign(ctx.values, {
+    "promob.ambientes": order.items[0].room,
+    "promob.tabelaAmbientes": `${order.items[0].room} — ${brl(order.total)}`,
+    "promob.qtdItens": "",
+    // o adendo acrescenta à venda, não a um ambiente: não se repete em cada contrato
+    "clausula.adendos": "",
+  });
+  return ctx;
+}
 
 async function loadContractTemplate(id: string, organizationId: string) {
   const t = await prisma.documentTemplate.findFirst({ where: { id, organizationId } });
@@ -554,8 +619,10 @@ router.post(
     const input = contractInput.parse(req.body);
     const order = await orderFor(input, req.user!.organizationId);
     await assertPreviewVisible(req.user!, input.clientId, order ? await previewQuoteIds(input, req.user!.organizationId, order.quoteId) : []);
-    const ctx = await buildContractContext(req.user!.organizationId, input, order);
-    const base = t.type === "CONTRATO" ? await peekContractNumber(req.user!.organizationId, ctx.meta.clientId, ctx.meta.projectId) : "";
+    const scope = scopeOf(input, order);
+    const ctx = await contextFor(req.user!.organizationId, input, order);
+    const base = t.type === "CONTRATO" ? await peekContractNumber(req.user!.organizationId, ctx.meta.clientId, ctx.meta.projectId, scope) : "";
+    const overlap = t.type === "CONTRATO" ? await overlapFor(req.user!.organizationId, ctx.meta, scope, order) : null;
     // já existe contrato deste número: este sai como revisão (377-1) e com o aviso no início
     const revision = base ? await contractRevision(req.user!.organizationId, ctx.meta.clientId, ctx.meta.projectId, base) : null;
     const numero = revision?.display ?? base;
@@ -575,7 +642,7 @@ router.post(
     const text = revision?.notice ? `${revision.notice}\n\n${body}` : body;
     // `html`: o contrato inteiro, com os quadros como tabelas, para corrigir no editor
     return ok(res, {
-      title: numero ? `${contractHeading(numero)} — ${ctx.meta.clientName}` : input.title || t.name,
+      title: numero ? `${contractHeading(numero)} — ${ctx.meta.clientName}${scope ? ` — ${scope.room}` : ""}` : input.title || t.name,
       text,
       html: contractHtml(marked.text, order, marked.keys),
       missing: rendered.missing,
@@ -584,6 +651,8 @@ router.post(
       meta: { ...ctx.meta, quoteUpdatedAt: quote?.updatedAt ?? null },
       /** este contrato substitui outro: número com o sufixo e o aviso que sai no início do PDF */
       revision: revision?.notice ? { number: revision.display, version: revision.version, notice: revision.notice } : null,
+      /** o contrato inteiro ou os por ambiente que este tira do portal; `blocked`: por que não dá */
+      swaps: overlap?.others.length ? { contracts: overlap.others.map((d) => ({ number: d.number, room: d.room })), blocked: overlap.blocked } : null,
       values: ctx.values,
       fieldLabels: Object.fromEntries(MERGE_FIELDS.map((f) => [f.key, f.label])),
       options: { chosen: ctx.options, orderTypes: ORDER_TYPES.map((o) => ({ code: o.code, label: o.label, days: suggestedDays(o.code, baseDays) })), baseDays },
@@ -599,11 +668,15 @@ router.post(
     const t = await loadContractTemplate(req.params.id, req.user!.organizationId);
     const input = contractInput.parse(req.body);
     const order = await orderFor(input, req.user!.organizationId);
-    const ctx = await buildContractContext(req.user!.organizationId, input, order);
+    const scope = scopeOf(input, order);
+    const ctx = await contextFor(req.user!.organizationId, input, order);
     // antes de reservar o número: o consultor só gera o contrato da própria venda
-    await assertContractAccess(req.user!, ctx.meta, { quoteId: input.quoteId, templateType: t.type });
+    await assertContractAccess(req.user!, { ...ctx.meta, scope }, { quoteId: input.quoteId, templateType: t.type });
+    // a mesma venda não fica em dois contratos (inteiro e por ambiente); o assinado não sai de cena
+    const overlap = t.type === "CONTRATO" ? await overlapFor(req.user!.organizationId, ctx.meta, scope, order) : { others: [], blocked: null };
+    if (overlap.blocked) throw new BadRequestError(overlap.blocked);
     // contrato da loja: número na sequência dos contratos antigos
-    const numero = t.type === "CONTRATO" ? (await contractNumberFor(req.user!.organizationId, ctx.meta.clientId, ctx.meta.projectId)).number : null;
+    const numero = t.type === "CONTRATO" ? (await contractNumberFor(req.user!.organizationId, ctx.meta.clientId, ctx.meta.projectId, scope)).number : null;
     // contrato refeito: sai como 377-1, 377-2…, com o aviso de que o anterior fica desconsiderado
     const revision = numero ? await contractRevision(req.user!.organizationId, ctx.meta.clientId, ctx.meta.projectId, numero) : null;
     const previous = revision?.previous ?? null;
@@ -614,11 +687,12 @@ router.post(
     // editado: o que faltava pode ter sido preenchido à mão; sobra o que ainda tem "____"
     const missing = input.doc ? (docHasBlanks(input.doc) ? rendered.missing : []) : rendered.missing;
 
-    const title = shown ? `${contractHeading(shown)} — ${ctx.meta.clientName}` : input.title || `${t.name} — ${ctx.meta.clientName}`;
+    const roomTail = scope ? ` — ${scope.room}` : "";
+    const title = shown ? `${contractHeading(shown)} — ${ctx.meta.clientName}${roomTail}` : input.title || `${t.name} — ${ctx.meta.clientName}${roomTail}`;
     const footer = `Gerado pelo sistema MOBIEER em ${new Date().toLocaleString("pt-BR", { timeZone: "America/Fortaleza" })}${
       ctx.meta.promobImportId ? ` • orçamento Promob ${ctx.values["promob.arquivo"]}` : ""
     }`;
-    const heading = { title: shown ? contractHeading(shown) : title, subtitle: shown ? ctx.meta.clientName : undefined, footer, contacts: CONTRACT_CONTACTS };
+    const heading = { title: shown ? contractHeading(shown) : title, subtitle: shown ? `${ctx.meta.clientName}${roomTail}` : undefined, footer, contacts: CONTRACT_CONTACTS };
     // no texto editado, o aviso entra como primeiro parágrafo (em negrito), sem repetir se já estiver lá
     const docBlocks = input.doc && revision?.notice && !docStartsWith(input.doc, revision.notice)
       ? [{ t: "p" as const, runs: [{ text: revision.notice, b: true }], align: "justify" as const }, ...input.doc]
@@ -666,15 +740,21 @@ router.post(
     if (previous && previous._count.signatures === 0) {
       await prisma.projectDocument.update({ where: { id: previous.id }, data: { visibleToClient: false, signatureStatus: "NOT_REQUIRED" } });
     }
+    for (const old of overlap.others) {
+      await prisma.$transaction([
+        prisma.projectDocument.update({ where: { id: old.id }, data: { visibleToClient: false, signatureStatus: "NOT_REQUIRED" } }),
+        prisma.auditLog.create({ data: { userId: req.user!.id, action: "CONTRACT_REPLACED", entity: "ProjectDocument", entityId: old.id, details: { by: doc.id, number: old.number } } }),
+      ]);
+    }
     // o texto do editor fica guardado: "Editar contrato" reabre exatamente o que gerou este PDF
-    if (input.doc) await saveContractText(ctx.meta.clientId, ctx.meta.projectId, { templateId: t.id, doc: input.doc, savedBy: req.user!.name, documentId: doc.id });
+    if (input.doc) await saveContractText(ctx.meta.clientId, ctx.meta.projectId, { templateId: t.id, doc: input.doc, savedBy: req.user!.name, documentId: doc.id }, scope);
     await prisma.auditLog.create({
       data: {
         userId: req.user!.id,
         action: "CONTRACT_GENERATED",
         entity: "ProjectDocument",
         entityId: doc.id,
-        details: { templateId: t.id, clientId: ctx.meta.clientId, quoteId: order?.quoteId ?? null, number: doc.number, total: ctx.meta.total, totalSource: ctx.meta.totalSource, edited: !!input.doc, replaces: previous?.id ?? null, version: doc.version },
+        details: { templateId: t.id, clientId: ctx.meta.clientId, quoteId: order?.quoteId ?? null, room: scope?.room ?? null, number: doc.number, total: ctx.meta.total, totalSource: ctx.meta.totalSource, edited: !!input.doc, replaces: previous?.id ?? null, version: doc.version },
       },
     });
 

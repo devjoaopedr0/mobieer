@@ -19,6 +19,7 @@ import { getOrCreateOrder } from "./production.service";
 import { ensureSteps, ensureStepsForOpenOrders, impliedStage, loadStepDays, notifyStep, STEP_DAYS_SETTING, syncOrderStage } from "./steps.service";
 import { EXTRA_FRONTS, FRONT_STATUS_LABEL, frontLabel, type FrontStatus } from "./fronts.rules";
 import { STEP_LABEL, STEP_ORDER, STEP_STATUS_LABEL, currentStep, daysLate, isOpenStep, nextStepStatus, planBoardMove, type StepAction } from "./steps.rules";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 router.use(authenticate);
@@ -273,13 +274,14 @@ router.patch(
         responsibleId: updated.responsible?.id ?? null,
         managerId: p.managerId,
         title: "Etapa de produção bloqueada",
+        link: LINK.project(p.id, "producao"),
         message: `${p.code} — ${p.name}: "${label}" bloqueada por ${req.user!.name}. Motivo: ${input.reason}`,
         excludeUserId: req.user!.id,
       });
     }
     if (input.responsibleId && input.responsibleId !== cur.responsible?.id && input.responsibleId !== req.user!.id) {
       await prisma.notification.create({
-        data: { type: "INFO", userId: input.responsibleId, title: "Etapa de produção atribuída", message: `${p.code} — ${p.name}: você é responsável por "${label}".` },
+        data: { type: "INFO", userId: input.responsibleId, title: "Etapa de produção atribuída", link: LINK.project(p.id, "producao"), message: `${p.code} — ${p.name}: você é responsável por "${label}".` },
       });
     }
     if (input.action === "START" || input.action === "COMPLETE") {

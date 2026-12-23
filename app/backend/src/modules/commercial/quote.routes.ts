@@ -26,6 +26,7 @@ import { csvFileName, toCsv } from "../../utils/csv";
 import { MAX_PARTS, PART_METHODS, PaymentPartsError, partsText, planRepayment, resolveParts, validateParts } from "./payment-parts.rules";
 import { closedMonthFor, settledQuote } from "./commission-tiers.service";
 import { PRICING_SETTING, calcToData, loadPricing, nextQuoteNumber, quoteInclude, quotePdf, serializeQuote } from "./quote.service";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 router.use(authenticate);
@@ -172,6 +173,15 @@ async function checkRefs(orgId: string, input: { clientId: string; opportunityId
   if (project && project.clientId !== client.id) throw new BadRequestError("O projeto é de outro cliente");
 }
 
+/** O contrato deste orçamento que ninguém assinou sai do portal e deixa de pedir assinatura. */
+async function hideUnsignedContracts(tx: Prisma.TransactionClient, organizationId: string, quoteId: string) {
+  const made = await tx.auditLog.findMany({ where: { action: "CONTRACT_GENERATED", details: { path: ["quoteId"], equals: quoteId } }, select: { entityId: true } });
+  await tx.projectDocument.updateMany({
+    where: { id: { in: made.map((l) => l.entityId).filter((x): x is string => !!x) }, organizationId, type: "CONTRATO", signatures: { none: {} } },
+    data: { visibleToClient: false, signatureStatus: "NOT_REQUIRED" },
+  });
+}
+
 async function audit(userId: string, action: string, entityId: string, details?: object) {
   await prisma.auditLog.create({ data: { userId, action, entity: "CommercialQuote", entityId, details } });
 }
@@ -181,6 +191,7 @@ async function askApproval(req: Request, quoteId: string, number: string, score:
     organizationId: req.user!.organizationId,
     permission: "commercial.quotes.approve",
     title: `Orçamento ${number} aguarda liberação`,
+    link: LINK.quote(quoteId),
     message: `${req.user!.name} fechou com pontuação ${score?.toFixed(2).replace(".", ",")} (mínimo ${minScore.toFixed(2).replace(".", ",")}).`,
     excludeUserId: req.user!.id,
   });
@@ -671,7 +682,8 @@ router.post(
       await notifyUser(
         cur.sellerId,
         decision === "APPROVE" ? `Orçamento ${cur.number} liberado` : `Orçamento ${cur.number} não liberado`,
-        decision === "APPROVE" ? `${req.user!.name} liberou a pontuação.${note ? ` ${note}` : ""}` : `${req.user!.name}: ${note}`
+        decision === "APPROVE" ? `${req.user!.name} liberou a pontuação.${note ? ` ${note}` : ""}` : `${req.user!.name}: ${note}`,
+        LINK.quote(cur.id)
       );
     }
     return ok(res, serializeQuote(updated), decision === "APPROVE" ? "Orçamento liberado" : "Liberação recusada");
@@ -880,11 +892,7 @@ router.patch(
       if (leaving) removed = await removeFinance(tx, cur.id);
       // venda cancelada ou recusada: o contrato que ninguém assinou sai do portal e deixa de pedir assinatura
       if (leaving && (status === "CANCELLED" || status === "REJECTED")) {
-        const made = await tx.auditLog.findMany({ where: { action: "CONTRACT_GENERATED", details: { path: ["quoteId"], equals: cur.id } }, select: { entityId: true } });
-        await tx.projectDocument.updateMany({
-          where: { id: { in: made.map((l) => l.entityId).filter((x): x is string => !!x) }, organizationId: cur.organizationId, type: "CONTRATO", signatures: { none: {} } },
-          data: { visibleToClient: false, signatureStatus: "NOT_REQUIRED" },
-        });
+        await hideUnsignedContracts(tx, cur.organizationId, cur.id);
       }
       // Alteração de contrato = nova versão aceita: a versão aceita anterior sai de cena
       if (accepting && cur.kind === "PADRAO") {
@@ -897,6 +905,8 @@ router.patch(
         if (replaceBlocked) throw new ForbiddenError(replaceBlocked);
         for (const o of older) {
           removed += await removeFinance(tx, o.id);
+          // o contrato da versão antiga, com os valores que não valem mais, também sai do portal
+          await hideUnsignedContracts(tx, cur.organizationId, o.id);
           await tx.commercialQuote.update({ where: { id: o.id }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelReason: `Substituída pela versão ${cur.version}` } });
         }
         superseded = older.map((o) => `v${o.version}`);
@@ -1076,8 +1086,8 @@ router.patch(
       return q;
     });
 
-    if (paid.length) await notifyUser(seller.id, "Comissão já paga na troca de vendedor", `${cur.number}: ${paid.length} lançamento(s) de comissão já pagos ficaram com o vendedor anterior e precisam de acerto no financeiro.`);
-    await notifyUser(seller.id, "Você passou a ser o vendedor da venda", `${cur.number} — ${cur.client?.name ?? ""} agora é sua venda.`);
+    if (paid.length) await notifyUser(seller.id, "Comissão já paga na troca de vendedor", `${cur.number}: ${paid.length} lançamento(s) de comissão já pagos ficaram com o vendedor anterior e precisam de acerto no financeiro.`, LINK.quote(cur.id));
+    await notifyUser(seller.id, "Você passou a ser o vendedor da venda", `${cur.number} — ${cur.client?.name ?? ""} agora é sua venda.`, LINK.quote(cur.id));
     await audit(req.user!.id, "QUOTE_SELLER_CHANGED", cur.id, { from: { sellerId: oldSellerId, name: oldName }, to: { sellerId: seller.id, name: seller.name }, paidKept: paid.length, financeUpdated: open.length });
     return ok(res, serializeQuote(updated), paid.length ? `Vendedor trocado. ${paid.length} comissão(ões) já paga(s) ficou(aram) com o anterior — acerte no financeiro.` : "Vendedor trocado");
   })

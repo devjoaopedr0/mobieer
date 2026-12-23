@@ -11,10 +11,24 @@ export function contractState(f: {
   otherVersionAccepted: boolean;
   /** cancelado direto na aba Contratos */
   cancelledByHand: boolean;
+  /** trocado: o contrato inteiro virou um por ambiente, ou o contrário */
+  swapped?: boolean;
 }): ContractState {
   if (f.cancelledByHand) return "CANCELLED";
+  if (f.swapped) return "REPLACED";
   if (f.quoteStatus !== "CANCELLED" && f.quoteStatus !== "REJECTED") return "ACTIVE";
   return f.otherVersionAccepted ? "REPLACED" : "CANCELLED";
+}
+
+/**
+ * Motivo para não gerar contrato deste orçamento, ou null quando pode. A tela
+ * só oferece o contrato no orçamento aceito, mas uma página aberta antes de a
+ * versão nova ser aceita ainda aponta para a antiga, com valores que não valem.
+ */
+export function staleQuoteBlock(q: { number: string; version: number; status: string }, acceptedVersion: number | null): string | null {
+  if (q.status !== "CANCELLED" && q.status !== "REJECTED") return null;
+  if (acceptedVersion != null) return `A versão ${q.version} do orçamento ${q.number} foi substituída pela versão ${acceptedVersion}, que é a aceita. Abra a versão ${acceptedVersion} e gere o contrato por ela.`;
+  return `O orçamento ${q.number} está ${q.status === "CANCELLED" ? "cancelado" : "recusado"}: não dá para gerar contrato dele.`;
 }
 
 /** Motivo para não cancelar direto na aba, ou null quando pode. */

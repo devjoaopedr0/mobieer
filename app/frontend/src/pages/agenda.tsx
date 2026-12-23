@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, ChevronRight, Clock, MapPin, Plus, Search, Users } from "lucide-react";
 import { toast } from "sonner";
+import { useUrlParams } from "@/hooks/use-url-params";
 import { PageHeader } from "@/components/page-header";
 import { KpiCard } from "@/components/kpi-card";
 import { AgendaInvitations } from "@/components/agenda-invitations";
@@ -33,6 +34,9 @@ const initial=(date=new Date())=>{const s=new Date(date);s.setMinutes(0,0,0);con
 /** `assembly`: a mesma agenda, só com entregas, montagens e vistorias (menu Montagens). */
 export function AgendaPage({assembly}:{assembly?:boolean}={}){
  const {can}=useAuth(); const qc=useQueryClient(); const [cursor,setCursor]=useState(new Date()); const [timeline,setTimeline]=useState(false); const [pend,setPend]=useState(false); const [view,setView]=useState<"day"|"week"|"month">("week"); const [search,setSearch]=useState(""); const [status,setStatus]=useState("ALL"); const [typeId,setTypeId]=useState("ALL"); const [mine,setMine]=useState(false); const [open,setOpen]=useState(false); const [detail,setDetail]=useState<Event|null>(null); const [form,setForm]=useState(initial()); const [editing,setEditing]=useState<string>(); const [conflicts,setConflicts]=useState<Event[]>([]); const [durationError,setDurationError]=useState<string|null>(null);
+ // aviso do sino: abre o compromisso citado, de qualquer dia
+ const openEvent=(id:string)=>{void apiGet<{data:Event}>(`/agenda/${id}`).then(r=>{setDetail(r.data);setCursor(new Date(r.data.startAt))}).catch(()=>toast.error("Não foi possível abrir o compromisso"))};
+ useUrlParams(p=>{const id=p.get("compromisso");if(id)openEvent(id)});
  const range=useMemo(()=>{const a=new Date(cursor);a.setHours(0,0,0,0);if(view==="month"){a.setDate(1);a.setDate(a.getDate()-a.getDay())}else if(view==="week")a.setDate(a.getDate()-a.getDay());const b=new Date(a);b.setDate(b.getDate()+(view==="month"?42:view==="week"?7:1));return{from:a.toISOString(),to:b.toISOString()}},[cursor,view]);
  const params={...range,search:search||undefined,status:status==="ALL"?undefined:status,my:mine?"true":undefined};
  const events=useQuery({queryKey:["agenda",params],queryFn:()=>apiGet<{data:Event[]}>("/agenda",params)}); const types=useQuery({queryKey:["agenda-types"],queryFn:()=>apiGet<{data:EventType[]}>("/agenda/types")}); const employees=useQuery({queryKey:["agenda-employees"],queryFn:()=>apiGet<{data:Person[]}>("/agenda/employees")}); const projects=useQuery({queryKey:["business-projects","agenda-picker"],queryFn:()=>apiGet<{data:ProjectOption[]}>("/business/projects"),enabled:open}); const metrics=useQuery({queryKey:["agenda-metrics"],queryFn:()=>apiGet<{data:Record<string,number>}>("/agenda/metrics")});

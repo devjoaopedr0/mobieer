@@ -12,6 +12,7 @@ import { sendAutomation } from "../../lib/automations";
 import { notifyUsersWithPermission } from "../../lib/notify";
 import { prisma } from "../../prisma";
 import { InvalidStateError, NotFoundError } from "../../utils/ApiError";
+import { LINK } from "../notifications/links.rules";
 
 export const ENVIRONMENTS = [
   "Suíte Master", "Cozinha", "Sala", "Suíte Hóspede", "Suíte Filhos", "Banheiro",
@@ -119,6 +120,7 @@ export async function saveBriefing(leadId: string, input: BriefingAnswers) {
       organizationId: lead.organizationId,
       permission: "commercial.leads.manage",
       title: "Novo briefing recebido",
+      link: LINK.commercial("leads"),
       message: `${lead.name} respondeu o briefing${input.environments.length ? ` (${input.environments.join(", ")})` : ""}. Complete o cadastro para liberar o portal.`,
     });
     await sendAutomation("LEAD_RECEIVED", {

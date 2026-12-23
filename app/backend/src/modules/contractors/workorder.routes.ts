@@ -16,6 +16,7 @@ import { notifyUsersWithPermission } from "../../lib/notify";
 import { finishTask, pauseTask, startTask } from "./installation.service";
 import { ROOM_LABEL, classifyRoom } from "./productivity.service";
 import { isTokenShape, newWorkOrderToken, nextWorkOrderNumber, serializeWorkOrder, workOrderInclude, workOrderPdf } from "./workorder.service";
+import { LINK } from "../notifications/links.rules";
 
 // ------------------------------------------------------------------ gestão
 
@@ -260,6 +261,7 @@ publicWorkOrderRoutes.post(
       organizationId: o.organizationId,
       permission: "hr.employees.manage",
       title: `Requisição ${o.number} concluída`,
+      link: LINK.contractors("requisicoes"),
       message: `${o.contractor.name} concluiu a montagem em ${o.project.code}. Recebido por ${input.receivedByName}.${input.rating ? ` Nota do cliente: ${input.rating}/5${input.rating <= 2 ? " — vale um contato com o cliente" : ""}.` : ""}`,
     });
     return ok(res, publicView(await byToken(req.params.token)), "Montagem concluída. Obrigado!");

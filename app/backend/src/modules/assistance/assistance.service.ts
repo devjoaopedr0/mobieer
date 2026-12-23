@@ -15,6 +15,7 @@ import { fmtVisit, sendAutomation } from "../../lib/automations";
 import { notifyUsersWithPermission } from "../../lib/notify";
 import { prisma } from "../../prisma";
 import { InvalidStateError, NotFoundError, ValidationError } from "../../utils/ApiError";
+import { LINK } from "../notifications/links.rules";
 
 export const VISIT_PERIODS = ["MANHA", "TARDE", "QUALQUER"] as const;
 export type VisitPeriod = (typeof VISIT_PERIODS)[number];
@@ -292,6 +293,7 @@ export async function scheduleVisit(opts: {
       organizationId: t.organizationId,
       permission: "organization.tasks.edit.all",
       title: "Assistência agendada pelo cliente",
+      link: LINK.assistance(t.id),
       message: `${t.number} — ${t.client.name} escolheu ${label}.`,
       extraUserIds: [t.assigneeId],
     });
@@ -317,6 +319,7 @@ export async function confirmVisit(ticketId: string, via: "PORTAL" | "LINK" | "W
     organizationId: t.organizationId,
     permission: "organization.tasks.edit.all",
     title: "Visita de assistência confirmada",
+    link: LINK.assistance(t.id),
     message: `${t.number} — ${t.client.name} confirmou ${fmtVisit(t.scheduledAt, t.schedulePeriod)} (${via.toLowerCase()}).`,
     extraUserIds: [t.assigneeId],
   });
@@ -349,6 +352,7 @@ export async function requestReschedule(ticketId: string, via: "PORTAL" | "LINK"
     organizationId: t.organizationId,
     permission: "organization.tasks.edit.all",
     title: "Cliente pediu para remarcar a assistência",
+    link: LINK.assistance(t.id),
     message: `${t.number} — ${t.client.name}${previous ? ` (era ${previous})` : ""} pediu nova data via ${via.toLowerCase()}.${reason ? ` Motivo: ${reason}` : ""} Envie novas opções.`,
     extraUserIds: [t.assigneeId],
   });
@@ -407,6 +411,7 @@ export async function runAssistanceReminders(now = new Date()) {
           organizationId: t.organizationId,
           permission: "organization.tasks.edit.all",
           title: "Visita de hoje sem confirmação",
+          link: LINK.assistance(t.id),
           message: `${t.number} — ${t.client.name}: visita ${fmtVisit(t.scheduledAt, t.schedulePeriod)} ainda não foi confirmada pelo cliente. Vale ligar antes de sair.`,
           extraUserIds: [t.assigneeId],
         });
@@ -424,6 +429,7 @@ export async function onAssistanceOpenedByClient(ticket: { id: string; number: s
     organizationId: ticket.organizationId,
     permission: "organization.tasks.edit.all",
     title: "Nova assistência aberta pelo cliente",
+    link: LINK.assistance(ticket.id),
     message: `${ticket.number} — ${client?.name ?? "Cliente"}: ${ticket.title}. Proponha as datas para a visita.`,
   });
   await sendAutomation("ASSISTANCE_RECEIVED", {

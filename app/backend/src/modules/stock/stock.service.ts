@@ -4,6 +4,7 @@ import { BadRequestError, NotFoundError } from "../../utils/ApiError";
 import { num, toDecimal } from "../../utils/helpers";
 import { computeStockStatus } from "../products/products.service";
 import type { AdjustInput, EntryInput, ExitInput } from "./stock.schema";
+import { LINK } from "../notifications/links.rules";
 
 async function checkLowStock(productId: string) {
   const product = await prisma.product.findUnique({
@@ -27,6 +28,7 @@ async function checkLowStock(productId: string) {
           title: product.stock === 0 ? "Produto sem estoque" : "Estoque abaixo do mínimo",
           message: `${product.name}: ${product.stock} un. disponíveis (mínimo ${product.minStock})`,
           productId: product.id,
+          link: LINK.product(product.id),
         },
       });
     }
@@ -125,6 +127,7 @@ async function checkLowStockWith(tx: Tx, productId: string) {
           title: product.stock === 0 ? "Produto sem estoque" : "Estoque abaixo do mínimo",
           message: `${product.name}: ${product.stock} un. disponíveis (mínimo ${product.minStock})`,
           productId: product.id,
+          link: LINK.product(product.id),
         },
       });
     }

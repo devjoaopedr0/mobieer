@@ -8,6 +8,7 @@ import { notifyUsersWithPermission } from "../../lib/notify";
 import { BadRequestError, NotFoundError } from "../../utils/ApiError";
 import { registerEntry } from "../stock/stock.service";
 import { aceitaRecebimento, conferirRecebimento, statusAposRecebimento, totalPedido } from "./purchases.rules";
+import { LINK } from "../notifications/links.rules";
 
 type Tx = Prisma.TransactionClient;
 
@@ -194,6 +195,7 @@ export async function runPurchaseDeliveryAlerts(now = new Date()) {
       organizationId: o.organizationId,
       permission: "purchases.manage",
       title: "Entrega de compra atrasada",
+      link: LINK.purchaseOrder(o.id),
       message: `Pedido ${o.number} (${o.supplier.name}) venceu a previsão de entrega há ${dias} dia(s).`,
     });
     await prisma.purchaseOrder.update({ where: { id: o.id }, data: { lateAlertAt: now } });

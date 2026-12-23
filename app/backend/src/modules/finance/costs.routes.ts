@@ -20,6 +20,7 @@ import { BadRequestError, NotFoundError } from "../../utils/ApiError";
 import { ok } from "../../utils/response";
 import { agreementPlan, boletosToIssue, crewMonthly, projectCosts } from "./costs.rules";
 import { DEBT_KINDS, OLD_DEBT_CATEGORY, creditorOf, debtDescription, readDebt, type DebtKind } from "./open-balances.rules";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 router.use(authenticate);
@@ -148,7 +149,7 @@ export async function runBoletoReminders() {
           message: `${r.client?.name ?? r.description ?? "Parcela"} · ${saldo} · vence ${r.dueDay.split("-").reverse().join("/")}`,
           entity: "FinanceTransaction",
           entityId: r.id,
-          link: "/financeiro",
+          link: LINK.financeDoc(r.id),
         })),
       });
       avisos++;

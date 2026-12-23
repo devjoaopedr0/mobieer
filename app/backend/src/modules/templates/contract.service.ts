@@ -25,7 +25,11 @@ const MESES = [
   "janeiro", "fevereiro", "março", "abril", "maio", "junho",
   "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
 ];
-const dateLong = (d: Date) => `${d.getDate()} de ${MESES[d.getMonth()]} de ${d.getFullYear()}`;
+/** Por extenso, no dia de Fortaleza: o servidor roda em UTC e à noite já estaria no dia seguinte. */
+export const dateLong = (d: Date) => {
+  const [day, month, year] = brDate(d).split("/").map(Number);
+  return `${day} de ${MESES[month - 1]} de ${year}`;
+};
 
 // ---------------- Valor por extenso ----------------
 

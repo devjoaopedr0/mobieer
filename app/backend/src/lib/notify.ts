@@ -10,6 +10,8 @@ export async function notifyUsersWithPermission(opts: {
   permission: string;
   title: string;
   message: string;
+  /** Rota do app que abre o registro do aviso (ver LINK). */
+  link?: string;
   extraUserIds?: (string | null | undefined)[];
   excludeUserId?: string | null;
 }) {
@@ -25,12 +27,12 @@ export async function notifyUsersWithPermission(opts: {
   if (opts.excludeUserId) ids.delete(opts.excludeUserId);
   if (!ids.size) return 0;
   await prisma.notification.createMany({
-    data: [...ids].map((userId) => ({ type: "INFO" as const, title: opts.title, message: opts.message, userId })),
+    data: [...ids].map((userId) => ({ type: "INFO" as const, title: opts.title, message: opts.message, userId, link: opts.link ?? null })),
   });
   return ids.size;
 }
 
-export async function notifyUser(userId: string | null | undefined, title: string, message: string) {
+export async function notifyUser(userId: string | null | undefined, title: string, message: string, link?: string) {
   if (!userId) return;
-  await prisma.notification.create({ data: { type: "INFO", title, message, userId } });
+  await prisma.notification.create({ data: { type: "INFO", title, message, userId, link: link ?? null } });
 }

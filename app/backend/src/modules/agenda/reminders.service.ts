@@ -7,6 +7,7 @@
  */
 import { prisma } from "../../prisma";
 import { reminderText } from "./reminders.rules";
+import { LINK } from "../notifications/links.rules";
 
 // lembrete atrasado mais que isso (ninguém abriu o sistema) não vale mais a pena
 const STALE_MS = 12 * 60 * 60 * 1000;
@@ -37,7 +38,7 @@ export async function deliverDueReminders(userId: string, now = new Date()) {
         title: `${reminderText(e.startAt, now, e.allDay)}: ${e.title}`,
         message: [who, e.location].filter(Boolean).join(" · ") || "Compromisso da agenda",
         userId,
-        link: "/agenda",
+        link: LINK.agendaEvent(e.id),
         entity: "AgendaEvent",
         entityId: e.id,
       },

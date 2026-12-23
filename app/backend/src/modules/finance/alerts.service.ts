@@ -22,6 +22,7 @@ import {
   receivableMilestone,
   remainingBalance,
 } from "./documents.service";
+import { LINK } from "../notifications/links.rules";
 
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
@@ -96,7 +97,7 @@ export async function runFinanceDueAlerts(now = new Date()) {
         message: texto,
         entity: "FinanceTransaction",
         entityId: d.id,
-        link: `/financeiro/documentos/${d.id}`,
+        link: LINK.financeDoc(d.id),
       })),
     });
     notificados++;
@@ -188,7 +189,7 @@ export async function runReceivableReminders(now = new Date()) {
         message: `${d.category}${d.project ? ` · ${d.project.code}` : ""} · ${brl(saldo)} ${tag}`,
         entity: "FinanceTransaction",
         entityId: d.id,
-        link: `/financeiro/documentos/${d.id}`,
+        link: LINK.financeDoc(d.id),
       })),
     });
     internos++;

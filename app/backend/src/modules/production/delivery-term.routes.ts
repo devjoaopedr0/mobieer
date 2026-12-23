@@ -7,6 +7,7 @@
  *   POST /publish  guarda nos documentos do projeto, visível ao cliente e
  *                  pedindo a assinatura da loja e do cliente
  */
+import { contractInfo } from "../templates/contract-room";
 import { Router } from "express";
 import { z } from "zod";
 import { authenticate } from "../../middlewares/auth";
@@ -28,7 +29,7 @@ const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida");
 const input = z.object({
-  contractNumber: z.string().trim().max(40).default(""),
+  contractNumber: z.string().trim().max(200).default(""),
   rooms: z.array(z.object({ date: day, room: z.string().trim().min(1, "Informe o ambiente").max(80) })).max(40),
   deadlines: z.array(z.object({ label: z.string().trim().max(60), date: day.nullable() })).max(6),
   deliveryDays: z.coerce.number().int().min(1).max(365).default(45),
@@ -43,7 +44,7 @@ async function projectFor(id: string, organizationId: string) {
       id: true, code: true, name: true, organizationId: true,
       client: { select: { id: true, name: true, document: true, city: true } },
       // número do contrato da loja, quando já foi gerado
-      documents: { where: { type: "CONTRATO", number: { not: null } }, orderBy: { createdAt: "desc" }, take: 1, select: { number: true } },
+      documents: { where: { type: "CONTRATO", number: { not: null }, supersededBy: { none: {} } }, orderBy: { createdAt: "desc" }, select: { id: true, number: true } },
       quotes: {
         where: { kind: "PADRAO" },
         orderBy: [{ approvedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
@@ -53,6 +54,11 @@ async function projectFor(id: string, organizationId: string) {
     },
   });
   if (!p) throw new NotFoundError("Projeto não encontrado");
+  // contrato por ambiente: o termo cita todos os números; senão, só o do contrato atual
+  const info = await contractInfo(p.documents.map((d) => d.id));
+  const live = p.documents.filter((d) => !info.get(d.id)!.cancelled && !info.get(d.id)!.replaced);
+  const rooms = live.filter((d) => info.get(d.id)!.room);
+  p.documents = live.length && live[0] === rooms[0] ? [{ ...live[0], number: rooms.map((d) => d.number).reverse().join(", ") }] : p.documents.slice(0, 1);
   // ambientes dos adendos aceitos entram depois dos do contrato
   await withAddenda(organizationId, p.quotes[0]);
   return p;

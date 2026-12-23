@@ -39,6 +39,7 @@ import {
   timestampsFor,
   validateItem,
 } from "./parts.service";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 router.use(authenticate);
@@ -505,7 +506,8 @@ router.post(
       await notifyUser(
         destinatario,
         `Solicitação ${updated.number}: ${STATUS_LABEL[input.status]}`,
-        input.status === PartRequestStatus.RECUSADA ? `Motivo: ${updated.refusalReason}` : updated.title
+        input.status === PartRequestStatus.RECUSADA ? `Motivo: ${updated.refusalReason}` : updated.title,
+        LINK.partRequest(updated.id)
       );
     }
     if (input.status === PartRequestStatus.ENVIADA) {
@@ -513,6 +515,7 @@ router.post(
         organizationId: req.user!.organizationId,
         permission: "parts.analyze",
         title: `Nova solicitação de peças ${updated.number}`,
+        link: LINK.partRequest(updated.id),
         message: `${updated.title}${updated.roomLabel ? ` · ${updated.roomLabel}` : ""}`,
         excludeUserId: actor.id,
       });

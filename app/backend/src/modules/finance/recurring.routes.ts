@@ -13,6 +13,7 @@ import { BadRequestError, NotFoundError } from "../../utils/ApiError";
 import { ok } from "../../utils/response";
 import { notifyUser, notifyUsersWithPermission } from "../../lib/notify";
 import { dueDayOf, monthKey, monthsToGenerate } from "./recurring.rules";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 router.use(authenticate);
@@ -225,6 +226,7 @@ router.post(
       organizationId: req.user!.organizationId,
       permission: "finance.manage",
       title: input.type === "DESPESA" ? "Solicitação de pagamento" : "Solicitação de recebimento",
+      link: LINK.financeRequests,
       message: `${req.user!.name}: ${input.description} — R$ ${input.amount.toFixed(2).replace(".", ",")}`,
       excludeUserId: req.user!.id,
     });
@@ -274,7 +276,8 @@ router.post(
     await notifyUser(
       cur.requestedById,
       input.decision === "APPROVE" ? "Solicitação aprovada" : "Solicitação recusada",
-      `${cur.description}${input.note ? ` — ${input.note}` : ""}`
+      `${cur.description}${input.note ? ` — ${input.note}` : ""}`,
+      LINK.myFinanceRequests
     );
     await prisma.auditLog.create({ data: { userId: req.user!.id, action: input.decision === "APPROVE" ? "FINANCE_REQUEST_APPROVED" : "FINANCE_REQUEST_REJECTED", entity: "FinanceRequest", entityId: cur.id } });
     return ok(res, updated, input.decision === "APPROVE" ? "Aprovada — lançamento criado no financeiro" : "Solicitação recusada");

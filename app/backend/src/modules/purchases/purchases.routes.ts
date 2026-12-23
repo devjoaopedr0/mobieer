@@ -32,6 +32,7 @@ import {
   totalPedido,
 } from "./purchases.rules";
 import { ensurePayable, nextNumber, receiveOrder, withNumberRetry } from "./purchases.service";
+import { LINK } from "../notifications/links.rules";
 
 const router = Router();
 router.use(authenticate);
@@ -275,6 +276,7 @@ async function createRequest(req: Request, input: z.infer<typeof requestSchema>)
     organizationId: org,
     permission: "purchases.approve",
     title: "Solicitação de compra aguardando aprovação",
+    link: LINK.purchaseRequest(created.id),
     message: `${created.number} — ${req.user!.name}: ${created.items.length} item(ns)${input.urgency === "URGENT" ? " (URGENTE)" : ""}.`,
     excludeUserId: req.user!.id,
   });
@@ -391,13 +393,15 @@ router.post(
     await notifyUser(
       r.requesterId,
       action === "APPROVE" ? "Solicitação de compra aprovada" : "Solicitação de compra recusada",
-      `${r.number}${note ? ` — ${note}` : ""}`
+      `${r.number}${note ? ` — ${note}` : ""}`,
+      LINK.purchaseRequest(r.id)
     );
     if (action === "APPROVE") {
       await notifyUsersWithPermission({
         organizationId: r.organizationId,
         permission: "purchases.manage",
         title: "Compra aprovada para cotação",
+        link: LINK.purchaseRequest(r.id),
         message: `${r.number} foi aprovada e aguarda cotação.`,
         excludeUserId: req.user!.id,
       });
@@ -855,7 +859,7 @@ router.post(
     const full = await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: req.params.id }, include: orderInclude });
     if (full.request) {
       const reqRow = await prisma.purchaseRequest.findUnique({ where: { id: full.request.id }, select: { requesterId: true } });
-      await notifyUser(reqRow?.requesterId, "Material de compra recebido", `${full.number}: ${ORDER_STATUS_LABEL[full.status]}.`);
+      await notifyUser(reqRow?.requesterId, "Material de compra recebido", `${full.number}: ${ORDER_STATUS_LABEL[full.status]}.`, LINK.purchaseOrder(full.id));
     }
     return ok(
       res,
