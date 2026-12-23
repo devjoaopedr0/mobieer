@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiDownload, apiGet, apiPost, apiPut } from "@/services/api";
 import { errorMessage } from "@/lib/errors";
+import { DATE_FIELDS, withToday } from "@/lib/contract-dates";
 import { RepaymentButton } from "@/components/quote-repayment";
 import { useAuth } from "@/hooks/use-auth";
 
@@ -39,8 +40,7 @@ type Step =
   | { kind: "changed"; preview: Preview; target: Target; saved: NonNullable<SavedText>; changes: Change[]; tables: string[]; legacy: boolean };
 
 // a data do contrato muda todo dia: não conta como "mudou no sistema"
-const VOLATILE = new Set(["contrato.data", "contrato.dataExtenso"]);
-const stable = (values: Record<string, string>) => Object.fromEntries(Object.entries(values).filter(([k]) => !VOLATILE.has(k)));
+const stable = (values: Record<string, string>) => Object.fromEntries(Object.entries(values).filter(([k]) => !DATE_FIELDS.has(k)));
 
 const sameOptions = (a: Options, b: Options) => a.tipoPedido === b.tipoPedido && (a.prazoDias ?? null) === (b.prazoDias ?? null) && a.preMontagem === b.preMontagem;
 
@@ -232,7 +232,7 @@ export function useContractFlow(opts: { templateId: string | null; payload: () =
       if (saved?.doc.length) {
         const d = diffSaved(saved, p);
         if (d.changes.length || d.tables.length || d.legacy) setStep({ kind: "changed", preview: p, target, saved, ...d });
-        else openEditor(p, target, blocksToHtml(saved.doc), saved.savedAt, saved.options ?? p.options.chosen);
+        else openEditor(p, target, blocksToHtml(withToday(saved.doc, p.values)), saved.savedAt, saved.options ?? p.options.chosen);
         return;
       }
       setStep({ kind: "prepare", preview: p, target, options: p.options.chosen });
@@ -250,7 +250,7 @@ export function useContractFlow(opts: { templateId: string | null; payload: () =
   // texto salvo + orçamento mudou: atualiza os campos e quadros e já salva
   const update = useMutation({
     mutationFn: async (s: Extract<Step, { kind: "changed" }>) => {
-      const doc = applyUpdate(s.saved, s.preview);
+      const doc = withToday(applyUpdate(s.saved, s.preview), s.preview.values);
       const o = s.saved.options ?? s.preview.options.chosen;
       await apiPut("/templates/contract-text", { ...s.target, templateId: opts.templateId, doc, options: o });
       return { s, doc, o };
@@ -319,7 +319,7 @@ export function useContractFlow(opts: { templateId: string | null; payload: () =
             </div>
             <DialogFooter className="flex-wrap gap-2">
               <Button variant="ghost" disabled={busy} onClick={() => confirm("Regenerar do zero? O texto corrigido é descartado e o contrato é montado de novo pelo modelo.") && discard.mutate(step.target)}>Regenerar do zero</Button>
-              <Button variant="outline" disabled={busy} onClick={() => openEditor(step.preview, step.target, blocksToHtml(step.saved.doc), step.saved.savedAt, step.saved.options ?? step.preview.options.chosen)}>Manter como está</Button>
+              <Button variant="outline" disabled={busy} onClick={() => openEditor(step.preview, step.target, blocksToHtml(withToday(step.saved.doc, step.preview.values)), step.saved.savedAt, step.saved.options ?? step.preview.options.chosen)}>Manter como está</Button>
               <Button disabled={busy} onClick={() => update.mutate(step)}>{update.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Atualizar o texto</Button>
             </DialogFooter>
           </>

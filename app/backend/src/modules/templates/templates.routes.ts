@@ -25,7 +25,7 @@ import { CONTRACT_TITLE_SIZE, contractDocPdf, contractHtml, docBlocksSchema, doc
 import { assertContractAccess } from "./contract-access";
 import { assertContractTextVisible, assertDocumentVisible, assertPreviewVisible, visibleDocuments } from "./contract-visibility";
 import { onlyOwnContracts } from "./contract-visibility.rules";
-import { contractState, directCancelBlock } from "./contract-state.rules";
+import { contractState, directCancelBlock, staleQuoteBlock } from "./contract-state.rules";
 import { discardContractText, loadContractText, saveContractText } from "./contract-text";
 import { contractInfo, overlappingContracts } from "./contract-room";
 import { overlapBlock, roomOrder, roomsMissing, roomsOf, type ContractScope } from "./contract-room.rules";
@@ -530,12 +530,22 @@ const contractInput = z.object({
   opcoes: contractOptionsSchema.optional().nullable(),
 });
 
+/** Barra o contrato de versão cancelada, recusada ou substituída do orçamento. */
+async function assertCurrentQuote(organizationId: string, quoteId: string) {
+  const q = await prisma.commercialQuote.findFirst({ where: { id: quoteId, organizationId }, select: { number: true, version: true, status: true } });
+  if (!q || (q.status !== "CANCELLED" && q.status !== "REJECTED")) return;
+  const accepted = await prisma.commercialQuote.findFirst({ where: { organizationId, number: q.number, status: "APPROVED" }, orderBy: { version: "desc" }, select: { version: true } });
+  const blocked = staleQuoteBlock(q, accepted?.version ?? null);
+  if (blocked) throw new BadRequestError(blocked);
+}
+
 /** Orçamento do contrato, conferindo que é do mesmo cliente. */
 async function orderFor(input: z.infer<typeof contractInput>, organizationId: string) {
   if (input.room && !input.quoteId) throw new BadRequestError("O contrato por ambiente sai de um orçamento");
   if (input.quoteId) {
     const order = await loadContractOrder(organizationId, input.quoteId);
     if (order.clientId !== input.clientId) throw new BadRequestError("O orçamento é de outro cliente");
+    await assertCurrentQuote(organizationId, input.quoteId);
     if (!input.room) return order;
     if (roomsOf(order.items).length < 2) throw new BadRequestError("Este orçamento tem um ambiente só: gere o contrato normal");
     const only = roomOrder(order, input.room);

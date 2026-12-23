@@ -173,6 +173,15 @@ async function checkRefs(orgId: string, input: { clientId: string; opportunityId
   if (project && project.clientId !== client.id) throw new BadRequestError("O projeto é de outro cliente");
 }
 
+/** O contrato deste orçamento que ninguém assinou sai do portal e deixa de pedir assinatura. */
+async function hideUnsignedContracts(tx: Prisma.TransactionClient, organizationId: string, quoteId: string) {
+  const made = await tx.auditLog.findMany({ where: { action: "CONTRACT_GENERATED", details: { path: ["quoteId"], equals: quoteId } }, select: { entityId: true } });
+  await tx.projectDocument.updateMany({
+    where: { id: { in: made.map((l) => l.entityId).filter((x): x is string => !!x) }, organizationId, type: "CONTRATO", signatures: { none: {} } },
+    data: { visibleToClient: false, signatureStatus: "NOT_REQUIRED" },
+  });
+}
+
 async function audit(userId: string, action: string, entityId: string, details?: object) {
   await prisma.auditLog.create({ data: { userId, action, entity: "CommercialQuote", entityId, details } });
 }
@@ -883,11 +892,7 @@ router.patch(
       if (leaving) removed = await removeFinance(tx, cur.id);
       // venda cancelada ou recusada: o contrato que ninguém assinou sai do portal e deixa de pedir assinatura
       if (leaving && (status === "CANCELLED" || status === "REJECTED")) {
-        const made = await tx.auditLog.findMany({ where: { action: "CONTRACT_GENERATED", details: { path: ["quoteId"], equals: cur.id } }, select: { entityId: true } });
-        await tx.projectDocument.updateMany({
-          where: { id: { in: made.map((l) => l.entityId).filter((x): x is string => !!x) }, organizationId: cur.organizationId, type: "CONTRATO", signatures: { none: {} } },
-          data: { visibleToClient: false, signatureStatus: "NOT_REQUIRED" },
-        });
+        await hideUnsignedContracts(tx, cur.organizationId, cur.id);
       }
       // Alteração de contrato = nova versão aceita: a versão aceita anterior sai de cena
       if (accepting && cur.kind === "PADRAO") {
@@ -900,6 +905,8 @@ router.patch(
         if (replaceBlocked) throw new ForbiddenError(replaceBlocked);
         for (const o of older) {
           removed += await removeFinance(tx, o.id);
+          // o contrato da versão antiga, com os valores que não valem mais, também sai do portal
+          await hideUnsignedContracts(tx, cur.organizationId, o.id);
           await tx.commercialQuote.update({ where: { id: o.id }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelReason: `Substituída pela versão ${cur.version}` } });
         }
         superseded = older.map((o) => `v${o.version}`);
