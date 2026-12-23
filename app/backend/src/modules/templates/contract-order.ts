@@ -46,6 +46,8 @@ const brl = (n: number) => `R$ ${n.toLocaleString("pt-BR", { minimumFractionDigi
 const brDate = (d: Date | null) => (d ? d.toLocaleDateString("pt-BR", { timeZone: "America/Fortaleza" }) : "");
 const num = (v: unknown) => Number(v ?? 0);
 const dayDate = (day: string) => new Date(`${day}T12:00:00Z`);
+/** Vencimento do financeiro, gravado à meia-noite UTC: vai para o meio-dia, senão em Fortaleza sai o dia anterior. */
+export const dueDay = (d: Date | null) => (d ? dayDate(d.toISOString().slice(0, 10)) : null);
 
 /** Rótulos das parcelas como no contrato: ENTRADA, PARC 1, PARC 2… e SALDO quando é um pagamento só (à vista, repasse da financeira). */
 export function installmentLabels(rows: { installmentNumber: number | null; isDown: boolean }[]): string[] {
@@ -79,7 +81,7 @@ export async function loadContractOrder(organizationId: string, quoteId: string)
     select: { amount: true, dueDate: true, installmentNumber: true, description: true },
   });
   const plan = posted.length
-    ? posted.map((p) => ({ amount: num(p.amount), due: p.dueDate, installmentNumber: p.installmentNumber, isDown: /— entrada/.test(p.description ?? ""), description: p.description ?? "" }))
+    ? posted.map((p) => ({ amount: num(p.amount), due: dueDay(p.dueDate), installmentNumber: p.installmentNumber, isDown: /— entrada/.test(p.description ?? ""), description: p.description ?? "" }))
     : planFinance(
         { number: q.number, version: q.version, total, payment: { method, planName: q.financingPlanName, installments: q.installments, downPayment, feePercent: num(q.financingFeePercent), parts: stored?.parts ?? null }, commissions: [] },
         (q.approvedAt ?? new Date()).toISOString().slice(0, 10)

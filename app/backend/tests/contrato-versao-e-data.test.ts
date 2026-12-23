@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { staleQuoteBlock } from "../src/modules/templates/contract-state.rules";
+import { dueDay } from "../src/modules/templates/contract-order";
 import { dateLong } from "../src/modules/templates/contract.service";
 
 const q = (status: string) => ({ number: "ORC-00026", version: 1, status });
@@ -24,4 +25,11 @@ test("data por extenso é a de Fortaleza, não a do servidor em UTC", () => {
   assert.equal(dateLong(new Date("2026-12-24T01:30:00Z")), "23 de dezembro de 2026");
   assert.equal(dateLong(new Date("2027-01-01T02:59:00Z")), "31 de dezembro de 2026");
   assert.equal(dateLong(new Date("2027-01-01T03:00:00Z")), "1 de janeiro de 2027");
+});
+
+test("vencimento do contrato é o mesmo dia do financeiro", () => {
+  const br = (d: Date | null) => d?.toLocaleDateString("pt-BR", { timeZone: "America/Fortaleza" });
+  assert.equal(br(dueDay(new Date("2026-12-23T00:00:00.000Z"))), "23/12/2026");
+  assert.equal(br(dueDay(new Date("2027-01-01T12:00:00.000Z"))), "01/01/2027");
+  assert.equal(dueDay(null), null);
 });
