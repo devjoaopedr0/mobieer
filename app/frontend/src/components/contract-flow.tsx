@@ -13,7 +13,7 @@ import { RepaymentButton } from "@/components/quote-repayment";
 import { useAuth } from "@/hooks/use-auth";
 
 /** Dados que montam o contrato (cliente, projeto, orçamento, pagamento). */
-export type ContractPayload = { clientId: string; projectId?: string | null; quoteId?: string | null } & Record<string, unknown>;
+export type ContractPayload = { clientId: string; projectId?: string | null; quoteId?: string | null; /** só este ambiente do orçamento */ room?: string | null } & Record<string, unknown>;
 type Options = { tipoPedido: string; prazoDias: number | null; preMontagem: boolean };
 type Preview = {
   title: string;
@@ -24,11 +24,13 @@ type Preview = {
   checklist: { key: string; label: string; where: string }[];
   /** contrato refeito: número com o sufixo (377-1) e o aviso que sai no início do PDF */
   revision?: { number: string; version: number; notice: string } | null;
+  /** contratos da mesma venda que este tira do portal (inteiro × por ambiente) */
+  swaps?: { contracts: { number: string | null; room: string | null }[]; blocked: string | null } | null;
   options: { chosen: Options; orderTypes: { code: string; label: string; days: number | null }[]; baseDays: number | null };
 };
 type SavedText = { templateId: string; doc: DocBlock[]; savedAt: string; savedBy: string | null; documentId: string | null; options?: Options | null } | null;
 type Generated = { id: string; fileName: string; requiresSignature: boolean; missing: string[]; version?: number };
-type Target = { clientId: string; projectId: string | null };
+type Target = { clientId: string; projectId: string | null; room?: string; quoteId?: string };
 type Draft = { title: string; html: string; savedAt: string | null; target: Target; fields: { values: Record<string, string>; labels: Record<string, string> } };
 /** o que mudou no sistema desde o texto salvo */
 type Change = { label: string; from: string; to: string; edited: boolean };
@@ -212,8 +214,10 @@ export function useContractFlow(opts: { templateId: string | null; payload: () =
   const open = useMutation({
     mutationFn: async (fresh?: boolean) => {
       let p = await preview(null);
-      const target = { clientId: p.meta.clientId, projectId: p.meta.projectId ?? null };
-      const saved = fresh ? null : (await apiGet<{ data: SavedText }>("/templates/contract-text", { clientId: target.clientId, projectId: target.projectId ?? undefined })).data;
+      const { room, quoteId } = opts.payload();
+      // por ambiente: cada um tem o seu texto guardado
+      const target: Target = { clientId: p.meta.clientId, projectId: p.meta.projectId ?? null, ...(room && quoteId ? { room, quoteId } : {}) };
+      const saved = fresh ? null : (await apiGet<{ data: SavedText }>("/templates/contract-text", { ...target, projectId: target.projectId ?? undefined })).data;
       // reabrir com as mesmas opções escolhidas da última vez
       if (saved?.options && !sameOptions(saved.options, p.options.chosen)) p = await preview(saved.options);
       return { p, target, saved };
@@ -387,6 +391,12 @@ function PrepareStep({ step, busy, onChange, onCancel, onOpen }: { step: Extract
             <p className="text-xs">No início do PDF, em negrito: <span className="italic">“{step.preview.revision.notice}”</span></p>
             <p className="text-xs text-muted-foreground">O texto do aviso é configurado em Modelos de documentos.</p>
           </div>
+        )}
+        {step.preview.swaps && (
+          <p className="flex gap-2 rounded-md border border-warning/40 bg-warning/5 p-3 text-xs">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
+            {step.preview.swaps.blocked ?? `Ao gerar, sai do portal do cliente: ${step.preview.swaps.contracts.map((c) => `Nº ${c.number ?? "—"} (${c.room ?? "todos os ambientes"})`).join(", ")}. A mesma venda não fica em dois contratos.`}
+          </p>
         )}
         {step.preview.checklist.length > 0 ? (
           <div className="space-y-1 rounded-md border border-warning/40 bg-warning/5 p-3">

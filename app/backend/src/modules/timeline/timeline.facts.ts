@@ -3,6 +3,7 @@
  * timeline nascer (e se manter) a partir dos dados reais, sem ninguém
  * precisar digitar de novo o que já foi registrado em outro lugar.
  */
+import { contractInfo } from "../templates/contract-room";
 import { prisma } from "../../prisma";
 import type { TimelineFacts } from "./timeline.service";
 
@@ -41,7 +42,7 @@ export async function loadTimelineFacts(projectId: string): Promise<TimelineFact
       documents: {
         where: { type: "CONTRATO" },
         orderBy: { createdAt: "asc" },
-        select: { createdAt: true, signatureStatus: true, signatures: { select: { signedAt: true } } },
+        select: { id: true, createdAt: true, signatureStatus: true, signatures: { select: { signedAt: true } }, supersededBy: { select: { id: true }, take: 1 } },
       },
       financeTransactions: {
         where: { type: "RECEITA", status: { in: ["PAGO", "PARCIAL"] } },
@@ -75,7 +76,10 @@ export async function loadTimelineFacts(projectId: string): Promise<TimelineFact
       select: { createdAt: true, briefing: { select: { createdAt: true } } },
     }));
 
-  const signedContract = project.documents.find((d) => d.signatureStatus === "SIGNED");
+  // contrato por ambiente: a etapa só fecha quando todos os ambientes assinaram
+  const waiting = project.documents.filter((d) => d.signatureStatus === "PENDING" && !d.supersededBy.length);
+  const waitingRoom = waiting.length ? [...(await contractInfo(waiting.map((d) => d.id))).values()].some((i) => i.room) : false;
+  const signedContract = waitingRoom ? undefined : project.documents.find((d) => d.signatureStatus === "SIGNED");
   const signedAt = signedContract?.signatures.map((s) => s.signedAt).filter((d): d is Date => Boolean(d)).sort((a, b) => b.getTime() - a.getTime())[0];
 
   const tasks = project.installationTasks.filter((t) => t.status !== "CANCELLED");

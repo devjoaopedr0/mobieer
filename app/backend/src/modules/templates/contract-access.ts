@@ -1,10 +1,12 @@
 /** Busca no banco o que a regra de acesso ao contrato precisa (contract-access.rules). */
 import { prisma } from "../../prisma";
 import { ForbiddenError } from "../../utils/ApiError";
+import { currentContract } from "./contract-room";
+import type { ContractScope } from "./contract-room.rules";
 import { contractBlock } from "./contract-access.rules";
 
 type AccessUser = { id: string; organizationId: string; permissions: string[] };
-type Target = { clientId: string; projectId?: string | null };
+type Target = { clientId: string; projectId?: string | null; scope?: ContractScope };
 
 /** Barra quem não pode gerar (`generate`) ou mexer no texto do contrato deste cliente/projeto. */
 export async function assertContractAccess(user: AccessUser, target: Target, generate?: { quoteId?: string | null; templateType: string }) {
@@ -19,20 +21,13 @@ export async function assertContractAccess(user: AccessUser, target: Target, gen
       where: { organizationId, clientId: target.clientId, projectId, status: "APPROVED", kind: "PADRAO" },
       select: { id: true, number: true, sellerId: true },
     }),
-    prisma.projectDocument.findFirst({
-      where: { organizationId, type: "CONTRATO", clientId: target.clientId, projectId, supersededBy: { none: {} } },
-      orderBy: { createdAt: "desc" },
-      select: { id: true, signatureStatus: true, _count: { select: { signatures: true } } },
-    }),
+    currentContract({ organizationId, clientId: target.clientId, projectId }, target.scope ?? null),
   ]);
 
   let current: Parameters<typeof contractBlock>[1]["current"] = null;
   if (doc) {
-    // o orçamento de cada contrato fica no registro da geração
-    const log = await prisma.auditLog.findFirst({ where: { action: "CONTRACT_GENERATED", entityId: doc.id }, orderBy: { createdAt: "desc" }, select: { details: true } });
-    const quoteId = ((log?.details ?? {}) as { quoteId?: string | null }).quoteId ?? null;
-    const from = quoteId ? await prisma.commercialQuote.findFirst({ where: { id: quoteId, organizationId }, select: { number: true, sellerId: true } }) : null;
-    current = { quoteNumber: from?.number ?? null, quoteMine: !!from && isMine(from.sellerId), signed: doc.signatureStatus === "SIGNED" || doc._count.signatures > 0 };
+    const from = doc.quoteId ? await prisma.commercialQuote.findFirst({ where: { id: doc.quoteId, organizationId }, select: { number: true, sellerId: true } }) : null;
+    current = { quoteNumber: from?.number ?? null, quoteMine: !!from && isMine(from.sellerId), signed: doc.signed };
   }
 
   const blocked = contractBlock(user.permissions, {

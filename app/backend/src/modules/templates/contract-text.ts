@@ -2,10 +2,11 @@
  * Texto do contrato corrigido no editor. Fica guardado por cliente e projeto
  * (o mesmo par que reaproveita o número do contrato): fechar o editor, sair da
  * tela ou gerar o PDF não perde nada, e reabrir volta exatamente ao que a
- * pessoa deixou. Guarda os blocos já validados, nunca HTML.
+ * pessoa deixou. No contrato por ambiente, cada ambiente tem o seu texto. Guarda os blocos já validados, nunca HTML.
  */
 import { prisma } from "../../prisma";
 import { docBlocksSchema, type DocBlocks } from "./contract-doc";
+import { roomKey, type ContractScope } from "./contract-room.rules";
 import { contractOptionsSchema, type ContractOptions } from "./contract-options";
 
 export type ContractText = {
@@ -19,10 +20,10 @@ export type ContractText = {
   options?: ContractOptions | null;
 };
 
-const keyOf = (clientId: string, projectId: string | null | undefined) => `contract.text:${clientId}:${projectId || "-"}`;
+const keyOf = (clientId: string, projectId: string | null | undefined, scope: ContractScope) => `contract.text:${clientId}:${projectId || "-"}${scope ? `:${scope.quoteNumber}:${roomKey(scope.room)}` : ""}`;
 
-export async function loadContractText(clientId: string, projectId: string | null | undefined): Promise<ContractText | null> {
-  const row = await prisma.setting.findUnique({ where: { key: keyOf(clientId, projectId) } });
+export async function loadContractText(clientId: string, projectId: string | null | undefined, scope: ContractScope = null): Promise<ContractText | null> {
+  const row = await prisma.setting.findUnique({ where: { key: keyOf(clientId, projectId, scope) } });
   if (!row) return null;
   try {
     const v = JSON.parse(row.value);
@@ -35,14 +36,14 @@ export async function loadContractText(clientId: string, projectId: string | nul
   }
 }
 
-export async function saveContractText(clientId: string, projectId: string | null | undefined, t: Omit<ContractText, "savedAt">): Promise<ContractText> {
+export async function saveContractText(clientId: string, projectId: string | null | undefined, t: Omit<ContractText, "savedAt">, scope: ContractScope = null): Promise<ContractText> {
   const saved: ContractText = { ...t, savedAt: new Date().toISOString() };
   const value = JSON.stringify(saved);
-  const key = keyOf(clientId, projectId);
+  const key = keyOf(clientId, projectId, scope);
   await prisma.setting.upsert({ where: { key }, update: { value }, create: { key, value } });
   return saved;
 }
 
-export async function discardContractText(clientId: string, projectId: string | null | undefined) {
-  await prisma.setting.deleteMany({ where: { key: keyOf(clientId, projectId) } });
+export async function discardContractText(clientId: string, projectId: string | null | undefined, scope: ContractScope = null) {
+  await prisma.setting.deleteMany({ where: { key: keyOf(clientId, projectId, scope) } });
 }

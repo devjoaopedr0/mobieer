@@ -460,7 +460,7 @@ export async function printRequisitions(ids: string[], userId?: string, perPage:
       neededAt: r.neededAt,
       cutter: r.cutter?.name ?? null,
       note: r.note,
-      items: r.items.map((i) => ({ room: i.room, kindLabel: (i.supplyType && SUPPLY_TYPE_LABEL[i.supplyType as keyof typeof SUPPLY_TYPE_LABEL]) ?? i.product?.category?.name ?? null, quantity: i.quantity, unit: i.unit, description: i.description, material: i.material, thickness: i.thickness == null ? null : Number(i.thickness), length: i.length == null ? null : Number(i.length), width: i.width == null ? null : Number(i.width), edgeFinish: i.edgeFinish, note: i.note, observation: i.observation, pieceCode: i.pieceCode, moduleRef: i.moduleRef, cutPlanRef: i.cutPlanRef, missingQuantity: i.status === "MISSING" ? i.missingQuantity : null })),
+      items: r.items.map((i) => ({ room: i.room, supplyType: i.supplyType, kindLabel: (i.supplyType && SUPPLY_TYPE_LABEL[i.supplyType as keyof typeof SUPPLY_TYPE_LABEL]) ?? i.product?.category?.name ?? null, quantity: i.quantity, unit: i.unit, description: i.description, material: i.material, thickness: i.thickness == null ? null : Number(i.thickness), length: i.length == null ? null : Number(i.length), width: i.width == null ? null : Number(i.width), edgeFinish: i.edgeFinish, note: i.note, observation: i.observation, pieceCode: i.pieceCode, moduleRef: i.moduleRef, cutPlanRef: i.cutPlanRef, missingQuantity: i.status === "MISSING" ? i.missingQuantity : null })),
     })),
     perPage
   );

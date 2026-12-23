@@ -11,8 +11,11 @@ export function contractState(f: {
   otherVersionAccepted: boolean;
   /** cancelado direto na aba Contratos */
   cancelledByHand: boolean;
+  /** trocado: o contrato inteiro virou um por ambiente, ou o contrário */
+  swapped?: boolean;
 }): ContractState {
   if (f.cancelledByHand) return "CANCELLED";
+  if (f.swapped) return "REPLACED";
   if (f.quoteStatus !== "CANCELLED" && f.quoteStatus !== "REJECTED") return "ACTIVE";
   return f.otherVersionAccepted ? "REPLACED" : "CANCELLED";
 }

@@ -20,6 +20,8 @@ type Item = {
   room?: string | null;
   /** tipo do insumo (categoria do produto) */
   kindLabel?: string | null;
+  /** PERFIL na requisição de peças muda a ordem da descrição */
+  supplyType?: string | null;
   quantity: number;
   unit?: string;
   description: string;
@@ -79,6 +81,11 @@ export function pieceSize(i: Pick<Item, "length" | "width" | "thickness">): stri
 
 /** "PRA8604A PEÇA ACABAMENTO · C 2119 × L 181 × A 6 mm" (a cor vai na coluna COR) */
 export function pieceText(i: Item): string {
+  // perfil: "Perfil Cava · C 2400 × E 18 mm · PRA1 · porta do closet": a linha corta no fim, e o tamanho não pode sumir
+  if (i.supplyType === "PERFIL") {
+    const [kind, ...text] = i.description.split(" — ");
+    return [kind, pieceSize(i), i.pieceCode, text.join(" — ")].filter(Boolean).join(" · ");
+  }
   const name = i.pieceCode && !i.description.toUpperCase().includes(i.pieceCode.toUpperCase()) ? `${i.pieceCode} ${i.description}` : i.description;
   return [name, pieceSize(i)].filter(Boolean).join(" · ");
 }

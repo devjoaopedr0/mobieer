@@ -1,3 +1,4 @@
+import { PROFILE_COLORS, PROFILE_KINDS, parseProfile, profileDescription } from "@/features/requisitions/profile";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CalendarClock, Camera, ClipboardList, Columns3, FileText, List, Loader2, Paperclip, Plus, Printer, Search, Trash2, UploadCloud } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -26,12 +27,14 @@ import type { Paginated, Product, Requisition, RequisitionLabelSuggestion, Requi
 
 type Indicators = { open: number; inReview: number; waitingMaterial: number; released: number; inCutting: number; inspection: number; completed: number; overdue: number };
 // length = comprimento, width = largura, thickness = espessura
-type PieceForm = { room: string; supplyType: string; description: string; material: string; product: Pick<Product, "id" | "name" | "code" | "unit"> | null; thickness: string; length: string; width: string; quantity: string; unit: Unit; edgeFinish: string; note: string; observation: string; pieceCode: string; moduleRef: string; cutPlanRef: string; labelPhotoId: string | null };
+type PieceForm = { room: string; supplyType: string; description: string; material: string; product: Pick<Product, "id" | "name" | "code" | "unit"> | null; thickness: string; length: string; width: string; quantity: string; unit: Unit; edgeFinish: string; note: string; observation: string; pieceCode: string; moduleRef: string; cutPlanRef: string; labelPhotoId: string | null; /** tipo do perfil (Cava, Gola…), quando a peça é perfil */ profileKind: string };
+/** na requisição de peças: esta linha é um perfil? */
+const isProfile = (piece: Pick<PieceForm, "supplyType">) => piece.supplyType === "PERFIL";
 type AttachmentForm = { name: string; url: string; mimeType?: string; size?: number };
 /** Prévia da lista de compras lida no backend: nada é gravado antes da conferência. */
 type ShoppingRow = { description: string; supplyType: string; quantity: number; unit: Unit; material: string | null; length: number | null; width: number | null; thickness: number | null; edgeFinish: string | null; room: string | null; note: string | null; observation: string | null; raw: string; page: number; line: number; warnings: string[] };
 type ShoppingPreview = { items: ShoppingRow[]; warnings: string[]; groups: string[]; lines: number; fileName: string };
-const emptyPiece = (): PieceForm => ({ room: "", supplyType: "INSUMO", description: "", material: "", product: null, thickness: "", length: "", width: "", quantity: "1", unit: "UNIT", edgeFinish: "", note: "", observation: "", pieceCode: "", moduleRef: "", cutPlanRef: "", labelPhotoId: null });
+const emptyPiece = (): PieceForm => ({ room: "", supplyType: "INSUMO", description: "", material: "", product: null, thickness: "", length: "", width: "", quantity: "1", unit: "UNIT", edgeFinish: "", note: "", observation: "", pieceCode: "", moduleRef: "", cutPlanRef: "", labelPhotoId: null, profileKind: "" });
 const statuses: { value: string; label: string }[] = [{ value: "ALL", label: "Todos os status" }, { value: "DRAFT", label: "Rascunho" }, { value: "REQUESTED", label: "Solicitada" }, { value: "IN_REVIEW", label: "Em análise" }, { value: "WAITING_MATERIAL", label: "Aguardando material" }, { value: "RELEASED", label: "Liberada" }, { value: "IN_CUTTING", label: "Em corte" }, { value: "INSPECTION", label: "Conferência" }, { value: "COMPLETED", label: "Concluída" }, { value: "CANCELLED", label: "Cancelada" }];
 const priorities: { value: RequisitionPriority; label: string }[] = [{ value: "LOW", label: "Baixa" }, { value: "NORMAL", label: "Normal" }, { value: "HIGH", label: "Alta" }, { value: "URGENT", label: "Urgente" }];
 const priorityLabel: Record<RequisitionPriority, string> = { LOW: "Baixa", NORMAL: "Normal", HIGH: "Alta", URGENT: "Urgente" };
@@ -76,11 +79,13 @@ export function RequisitionsPage() {
         // os ambientes do projeto vêm da busca de obras
         if (r.project) apiGet<{ data: RequisitionProjectOption[] }>("/requisitions/projects", { search: r.project.code }).then(({ data }) => { const found = data.find((p) => p.id === r.project!.id); if (found) setProject(found); }).catch(() => undefined);
         setPieces(r.items.map((i) => ({
+          profileKind: "",
           room: i.room ?? "", supplyType: i.supplyType ?? "INSUMO", description: i.description, material: i.material ?? "", product: i.product,
           thickness: i.thickness == null ? "" : String(i.thickness), length: i.length == null ? "" : String(i.length), width: i.width == null ? "" : String(i.width),
           quantity: String(i.quantity), unit: i.unit, edgeFinish: i.edgeFinish ?? "", note: i.note ?? "",
           observation: i.observation ?? "", pieceCode: i.pieceCode ?? "", moduleRef: i.moduleRef ?? "", cutPlanRef: i.cutPlanRef ?? "",
           labelPhotoId: i.photos?.find((ph) => ph.kind === "ETIQUETA")?.id ?? null,
+          ...(r.kind !== "INSUMOS" && i.supplyType === "PERFIL" ? { profileKind: parseProfile(i.description).kind, description: parseProfile(i.description).text } : {}),
         })));
         setDialogOpen(true);
       })
@@ -106,7 +111,7 @@ export function RequisitionsPage() {
     }));
     if (sg?.clientName && !clientName) setClientName(sg.clientName);
   };
-  const formBody = () => ({ sector: sector || null, clientName: clientName || null, projectReference: projectReference || null, projectId: project?.id ?? null, priority, orderedAt: orderedAt ? new Date(`${orderedAt}T12:00:00`).toISOString() : null, neededAt: neededAt ? new Date(`${neededAt}T12:00:00`).toISOString() : null, note: note || null, attachments: attachments.filter((item) => item.name && item.url), items: pieces.map((piece) => ({ room: piece.room || null, supplyType: supply ? piece.supplyType : null, description: piece.description.trim(), material: piece.material || null, productId: piece.product?.id ?? null, thickness: piece.thickness ? Number(piece.thickness) : null, length: piece.length ? Number(piece.length) : null, width: piece.width ? Number(piece.width) : null, quantity: Number(piece.quantity), unit: piece.unit, edgeFinish: piece.edgeFinish || null, note: piece.note || null, observation: piece.observation || null, pieceCode: piece.pieceCode || null, moduleRef: piece.moduleRef || null, cutPlanRef: piece.cutPlanRef || null, labelPhotoId: piece.labelPhotoId })) });
+  const formBody = () => ({ sector: sector || null, clientName: clientName || null, projectReference: projectReference || null, projectId: project?.id ?? null, priority, orderedAt: orderedAt ? new Date(`${orderedAt}T12:00:00`).toISOString() : null, neededAt: neededAt ? new Date(`${neededAt}T12:00:00`).toISOString() : null, note: note || null, attachments: attachments.filter((item) => item.name && item.url), items: pieces.map((piece) => ({ room: piece.room || null, supplyType: supply || isProfile(piece) ? piece.supplyType : null, description: !supply && isProfile(piece) ? profileDescription(piece.profileKind, piece.description) : piece.description.trim(), material: piece.material || null, productId: piece.product?.id ?? null, thickness: piece.thickness ? Number(piece.thickness) : null, length: piece.length ? Number(piece.length) : null, width: piece.width && (supply || !isProfile(piece)) ? Number(piece.width) : null, quantity: Number(piece.quantity), unit: piece.unit, edgeFinish: (supply || !isProfile(piece)) && piece.edgeFinish ? piece.edgeFinish : null, note: piece.note || null, observation: piece.observation || null, pieceCode: piece.pieceCode || null, moduleRef: piece.moduleRef || null, cutPlanRef: (supply || !isProfile(piece)) && piece.cutPlanRef ? piece.cutPlanRef : null, labelPhotoId: piece.labelPhotoId })) });
   const create = useMutation({
     mutationFn: async (submit: boolean) => {
       if (!editing) return apiPost<{ data: Requisition }>("/requisitions", { kind: formKind, ...formBody(), submit });
@@ -117,7 +122,7 @@ export function RequisitionsPage() {
       return saved;
     },
     onSuccess: (res) => { toast.success(editing ? "Requisição atualizada" : "Requisição criada"); void queryClient.invalidateQueries({ queryKey: ["requisition", res.data.id] }); void queryClient.invalidateQueries({ queryKey: ["requisitions"] }); void queryClient.invalidateQueries({ queryKey: ["requisition-indicators"] }); setDialogOpen(false); setEditing(null); resetForm(); navigate(`/requisicoes/${res.data.id}`); }, onError: (error) => toast.error((error as Error).message) });
-  const submit = (send: boolean) => { if (pieces.some((piece) => piece.description.trim().length < 2 || !Number.isInteger(Number(piece.quantity)) || Number(piece.quantity) <= 0)) return toast.error(supply ? "Preencha a descrição e a quantidade de todos os insumos" : "Preencha a descrição e a quantidade de todas as peças"); create.mutate(send); };
+  const submit = (send: boolean) => { if (!supply && pieces.some((piece) => isProfile(piece) && (!piece.profileKind || !piece.length))) return toast.error("Escolha o tipo e informe o tamanho de todos os perfis"); if (pieces.some((piece) => ((supply || !isProfile(piece)) && piece.description.trim().length < 2) || !Number.isInteger(Number(piece.quantity)) || Number(piece.quantity) <= 0)) return toast.error(supply ? "Preencha a descrição e a quantidade de todos os insumos" : "Preencha a descrição e a quantidade de todas as peças"); create.mutate(send); };
   const patchPiece = (index: number, patch: Partial<PieceForm>) => setPieces((current) => current.map((piece, i) => i === index ? { ...piece, ...patch } : piece));
   const uploadAttachments = async (files: FileList | File[]) => {
     const selected = Array.from(files);
@@ -206,17 +211,19 @@ export function RequisitionsPage() {
         <div className="md:col-span-3"><Label>Motivo</Label><Input value={piece.note} onChange={(e) => patchPiece(index, { note: e.target.value })} placeholder="Peça foi menor, complemento, faltou…" /></div>
         <div className="md:col-span-3"><Label>Observação</Label><Input value={piece.observation} onChange={(e) => patchPiece(index, { observation: e.target.value })} placeholder="Detalhe da abreviação: CORREDIÇA 45 LIGHT…" /></div>
       </CardContent> : <CardContent className="grid gap-3 md:grid-cols-6">
+        <div className="flex gap-4 text-sm md:col-span-6">{([["Peça", false], ["Perfil", true]] as const).map(([label, value]) => <label key={label} className="flex items-center gap-1.5"><input type="radio" name={`piece-kind-${index}`} checked={isProfile(piece) === value} onChange={() => patchPiece(index, { supplyType: value ? "PERFIL" : "INSUMO" })} />{label}</label>)}</div>
         <div className="md:col-span-2"><Label>Ambiente</Label><RoomInput id={`rooms-${index}`} value={piece.room} rooms={roomSuggestions(rooms, pieces.map((p) => p.room), index)} onChange={(room) => patchPiece(index, { room })} /></div>
-        <div className="md:col-span-2"><Label>Cor</Label><Input value={piece.material} onChange={(e) => patchPiece(index, { material: e.target.value })} placeholder="Branco TX, Almeria…" /></div>
+        <div className="md:col-span-2"><Label>Cor</Label>{isProfile(piece) ? <Select value={piece.material} onValueChange={(material) => patchPiece(index, { material })}><SelectTrigger><SelectValue placeholder="Escolha a cor" /></SelectTrigger><SelectContent>{[...PROFILE_COLORS, ...(piece.material && !PROFILE_COLORS.includes(piece.material) ? [piece.material] : [])].map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent></Select> : <Input value={piece.material} onChange={(e) => patchPiece(index, { material: e.target.value })} placeholder="Branco TX, Almeria…" />}</div>
         <div className="md:col-span-2"><Label>Quantidade *</Label><Input type="number" min="1" step="1" value={piece.quantity} onChange={(e) => patchPiece(index, { quantity: e.target.value })} /></div>
-        <div className="md:col-span-3"><Label>Descrição *</Label><Input value={piece.description} onChange={(e) => patchPiece(index, { description: e.target.value })} placeholder="Tamponamento lateral, bandeirola…" /></div>
-        <div className="md:col-span-3"><Label>Código da peça</Label><Input value={piece.pieceCode} onChange={(e) => patchPiece(index, { pieceCode: e.target.value })} placeholder="PRA8604A" /></div>
-        <div><Label>Comprimento (mm)</Label><Input type="number" min="0" step="any" value={piece.length} onChange={(e) => patchPiece(index, { length: e.target.value })} /></div>
-        <div><Label>Largura (mm)</Label><Input type="number" min="0" step="any" value={piece.width} onChange={(e) => patchPiece(index, { width: e.target.value })} /></div>
-        <div><Label title="Espessura da chapa">Espessura (mm)</Label><Input type="number" min="0" step="any" value={piece.thickness} onChange={(e) => patchPiece(index, { thickness: e.target.value })} /></div>
-        <div><Label>Módulo</Label><Input value={piece.moduleRef} onChange={(e) => patchPiece(index, { moduleRef: e.target.value })} placeholder="8421" /></div>
-        <div className="md:col-span-2"><Label>Plano de corte</Label><Input value={piece.cutPlanRef} onChange={(e) => patchPiece(index, { cutPlanRef: e.target.value })} placeholder="Chapa 2 / posição 20.C" /></div>
-        <div className="md:col-span-2"><Label>Fita</Label><Input value={piece.edgeFinish} onChange={(e) => patchPiece(index, { edgeFinish: e.target.value })} placeholder="4 lados, 1 lado maior…" /></div>
+        {isProfile(piece) && <div className="md:col-span-2"><Label>Tipo de perfil *</Label><Select value={piece.profileKind} onValueChange={(profileKind) => patchPiece(index, { profileKind })}><SelectTrigger><SelectValue placeholder="Escolha o tipo" /></SelectTrigger><SelectContent>{PROFILE_KINDS.map((k) => <SelectItem key={k} value={k}>{k}</SelectItem>)}</SelectContent></Select></div>}
+        <div className={isProfile(piece) ? "md:col-span-2" : "md:col-span-3"}><Label>{isProfile(piece) ? "Descrição" : "Descrição *"}</Label><Input value={piece.description} onChange={(e) => patchPiece(index, { description: e.target.value })} placeholder={isProfile(piece) ? "Onde vai, detalhe…" : "Tamponamento lateral, bandeirola…"} /></div>
+        <div className={isProfile(piece) ? "md:col-span-2" : "md:col-span-3"}><Label>Código da peça</Label><Input value={piece.pieceCode} onChange={(e) => patchPiece(index, { pieceCode: e.target.value })} placeholder="PRA8604A" /></div>
+        <div className={isProfile(piece) ? "md:col-span-2" : undefined}><Label>{isProfile(piece) ? "Tamanho (mm) *" : "Comprimento (mm)"}</Label><Input type="number" min="0" step="any" value={piece.length} onChange={(e) => patchPiece(index, { length: e.target.value })} /></div>
+        {!isProfile(piece) && <div><Label>Largura (mm)</Label><Input type="number" min="0" step="any" value={piece.width} onChange={(e) => patchPiece(index, { width: e.target.value })} /></div>}
+        <div className={isProfile(piece) ? "md:col-span-2" : undefined}><Label title={isProfile(piece) ? "MDF em que o perfil encaixa" : "Espessura da chapa"}>{isProfile(piece) ? "Espessura do MDF (mm)" : "Espessura (mm)"}</Label><Input type="number" min="0" step="any" value={piece.thickness} onChange={(e) => patchPiece(index, { thickness: e.target.value })} placeholder={isProfile(piece) ? "15, 18 ou 25" : undefined} /></div>
+        <div className={isProfile(piece) ? "md:col-span-2" : undefined}><Label>Módulo</Label><Input value={piece.moduleRef} onChange={(e) => patchPiece(index, { moduleRef: e.target.value })} placeholder="8421" /></div>
+        {!isProfile(piece) && <><div className="md:col-span-2"><Label>Plano de corte</Label><Input value={piece.cutPlanRef} onChange={(e) => patchPiece(index, { cutPlanRef: e.target.value })} placeholder="Chapa 2 / posição 20.C" /></div>
+        <div className="md:col-span-2"><Label>Fita</Label><Input value={piece.edgeFinish} onChange={(e) => patchPiece(index, { edgeFinish: e.target.value })} placeholder="4 lados, 1 lado maior…" /></div></>}
         <div className="md:col-span-2"><Label>Motivo</Label><Input value={piece.note} onChange={(e) => patchPiece(index, { note: e.target.value })} placeholder="Peça foi menor, complemento…" /></div>
         <div className="md:col-span-4"><Label>Observação</Label><Input value={piece.observation} onChange={(e) => patchPiece(index, { observation: e.target.value })} placeholder="Detalhe da abreviação: FLANGE PRAT = flange da prateleira…" /></div>
         <div className="md:col-span-2"><Label>Produto do estoque (opcional)</Label><Button type="button" variant="outline" className="w-full justify-start overflow-hidden" onClick={() => setPickerIndex(index)}>{piece.product ? piece.product.name : "Associar produto"}</Button></div>
@@ -270,6 +277,6 @@ export function RequisitionsPage() {
       </DialogContent>
     </Dialog>
     <LabelPhotoDialog open={labelFor !== null} onOpenChange={(open) => { if (!open) setLabelFor(null); }} onUse={(r) => { if (labelFor !== null) applyLabel(labelFor, r); setLabelFor(null); }} />
-    <ProductPicker open={pickerIndex !== null} onOpenChange={(open) => { if (!open) setPickerIndex(null); }} onSelect={(product) => { if (pickerIndex !== null) patchPiece(pickerIndex, { product, material: pieces[pickerIndex].material || product.name, unit: product.unit, ...(supply ? { description: pieces[pickerIndex].description || product.name } : {}) }); setPickerIndex(null); }} />
+    <ProductPicker open={pickerIndex !== null} onOpenChange={(open) => { if (!open) setPickerIndex(null); }} onSelect={(product) => { if (pickerIndex !== null) patchPiece(pickerIndex, { product, material: pieces[pickerIndex].material || (!supply && isProfile(pieces[pickerIndex]) ? "" : product.name), unit: product.unit, ...(supply ? { description: pieces[pickerIndex].description || product.name } : {}) }); setPickerIndex(null); }} />
   </div>;
 }

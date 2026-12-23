@@ -125,3 +125,8 @@ Ainda pendente (fora do código): publicar e mostrar à Jéssica, conferir previ
 | App de loja (17/12) | O site instalado no celular basta, ou quer Play Store/App Store? |
 | Contratos por carteira | Respondido em 22/12 e feito na development: o consultor vê e baixa só os contratos das próprias vendas; ADM, Comercial e os outros setores veem todos |
 | Acesso da Camila | Resolvido (22/12) |
+
+## 8. Pedidos de 22/12/2026 (feitos em 23/12, sem migration)
+
+- **Perfil na requisição de peças:** cada peça escolhe "Peça" ou "Perfil". Perfil tem tipo, cor, tamanho e espessura do MDF; continuam ambiente, quantidade, código, módulo, descrição, motivo e observação; saem largura, plano de corte e fita. O tipo é gravado no começo da descrição ("Perfil Cava — ...") e na folha o tamanho vem logo depois dele.
+- **Contrato por ambiente (opcional):** em "Gerar ou editar contrato", a venda com mais de um ambiente pode sair num contrato só ou num para cada. Cada um tem número, texto e assinatura próprios; desconto e parcelas são proporcionais e a soma fecha com a venda. Inteiro e por ambiente não valem juntos: gerar um tira o outro do portal, e contrato assinado bloqueia a troca. Adendo não entra nos contratos por ambiente. As parcelas do financeiro não mudam.

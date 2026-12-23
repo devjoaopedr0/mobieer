@@ -32,12 +32,16 @@ type Contract = {
   /** REPLACED: o orçamento tem outra versão aceita */
   state: "ACTIVE" | "REPLACED" | "CANCELLED";
   cancelReason: string | null;
+  /** contrato de um ambiente só; null = todos */
+  room: string | null;
+  /** trocado: inteiro × por ambiente */
+  swapped: boolean;
 };
-type Pending = { id: string; number: string; version: number; total: number; approvedAt: string | null; client: Ref; project: { id: string; code: string; name: string } | null };
+type Pending = { id: string; /** contratos por ambiente começados: os que faltam */ missingRooms: string[]; number: string; version: number; total: number; approvedAt: string | null; client: Ref; project: { id: string; code: string; name: string } | null };
 
 function Signature({ c }: { c: Contract }) {
   if (c.state === "CANCELLED") return <Badge variant="danger" title={c.cancelReason ?? undefined}>Cancelado</Badge>;
-  if (c.state === "REPLACED") return <Badge variant="muted" title="O orçamento tem outra versão aceita: gere o contrato dela">Versão substituída</Badge>;
+  if (c.state === "REPLACED") return <Badge variant="muted" title={c.swapped ? (c.room ? "Trocado pelo contrato com todos os ambientes" : "Trocado pelos contratos por ambiente") : "O orçamento tem outra versão aceita: gere o contrato dela"}>{c.swapped ? "Substituído" : "Versão substituída"}</Badge>;
   if (c.signatureStatus === "SIGNED") return <Badge variant="success">Assinado</Badge>;
   if (c.signatureStatus === "PENDING") return <Badge variant="warning">{c.signatures ? `${c.signatures} assinatura(s), falta(m) outra(s)` : "Aguardando assinaturas"}</Badge>;
   return <Badge variant="muted">Sem assinatura</Badge>;
@@ -61,7 +65,7 @@ function CancelContract({ c }: { c: Contract }) {
   const start = () => {
     const what = `Contrato ${c.number ?? ""} de ${c.client.name}`;
     const effect = sale
-      ? `A venda ${sale.number} também será cancelada e os lançamentos dela saem do financeiro.`
+      ? `${c.room ? `Este contrato é só do ambiente ${c.room}, mas cancelar desfaz a venda inteira, com todos os ambientes. ` : ""}A venda ${sale.number} também será cancelada e os lançamentos dela saem do financeiro.`
       : "Este contrato não tem venda aceita ligada a ele. O financeiro não muda.";
     const reason = prompt(`${what}\n${effect}\n\nMotivo do cancelamento:`);
     if (reason === null) return;
@@ -82,7 +86,7 @@ function EditContract({ c }: { c: Contract }) {
   const flow = useContractFlow({ templateId: c.templateId, payload: () => payload.current });
   const start = async () => {
     try {
-      if (c.quote) payload.current = quoteContractPayload((await apiGet<{ data: QuoteForContract }>(`/commercial/quotes/${c.quote.id}`)).data);
+      if (c.quote) payload.current = quoteContractPayload((await apiGet<{ data: QuoteForContract }>(`/commercial/quotes/${c.quote.id}`)).data, c.room);
       flow.start();
     } catch (e) {
       toast.error(errorMessage(e, "Não foi possível abrir o orçamento deste contrato"));
@@ -155,6 +159,7 @@ export function ContractsTab() {
                     </TableCell>
                     <TableCell>
                       <p>{c.client.name}</p>
+                      {c.room && <p className="text-xs font-medium">Só o ambiente: {c.room}</p>}
                       {c.project && <p className="text-xs text-muted-foreground">{c.project.code} · {c.project.name}</p>}
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
@@ -198,7 +203,10 @@ export function ContractsTab() {
                 {pending.map((p) => (
                   <TableRow key={p.id}>
                     <TableCell className="font-medium">{p.number}{p.version > 1 ? ` v${p.version}` : ""}</TableCell>
-                    <TableCell>{p.client.name}</TableCell>
+                    <TableCell>
+                      <p>{p.client.name}</p>
+                      {p.missingRooms.length > 0 && <p className="text-xs text-muted-foreground">Falta o contrato de: {p.missingRooms.join(", ")}</p>}
+                    </TableCell>
                     <TableCell className="text-right">{formatCurrency(p.total)}</TableCell>
                     <TableCell>{p.approvedAt ? formatDate(p.approvedAt) : "—"}</TableCell>
                     <TableCell className="text-right">
