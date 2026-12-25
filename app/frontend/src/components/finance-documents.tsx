@@ -110,7 +110,12 @@ export function FinanceDocuments() {
   const [filtros, setFiltros] = useState({ situation: "", docType: "", supplierId: "", q: "" });
   const [grouping, setGrouping] = useState<"day" | "week" | "month">("week");
   const [aberto, setAberto] = useState<string | null>(null);
-  useUrlParams((p) => { const id = p.get("documento"); if (id) setAberto(id); });
+  useUrlParams((p) => {
+    const id = p.get("documento");
+    if (id) setAberto(id);
+    const situation = p.get("situacao");
+    if (situation && situation in SITUATION_STYLE) setFiltros({ situation, docType: "", supplierId: "", q: "" });
+  });
   const [form, setForm] = useState(false);
 
   const params = useMemo(() => Object.fromEntries(Object.entries(filtros).filter(([, v]) => v)), [filtros]);
