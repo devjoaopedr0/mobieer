@@ -15,6 +15,7 @@ export const LINK = {
   purchaseRequest: (id: string) => `/compras?aba=solicitacoes&solicitacao=${q(id)}`,
   purchaseOrder: (id: string) => `/compras?aba=pedidos&pedido=${q(id)}`,
   financeDoc: (id: string) => `/financeiro?aba=documentos&documento=${q(id)}`,
+  financeDocs: (situation: "VENCIDO" | "A_VENCER") => `/financeiro?aba=documentos&situacao=${situation}`,
   financeRequests: "/financeiro?aba=solicitacoes",
   myFinanceRequests: "/solicitacoes-financeiras",
   agendaEvent: (id: string) => `/agenda?compromisso=${q(id)}`,
